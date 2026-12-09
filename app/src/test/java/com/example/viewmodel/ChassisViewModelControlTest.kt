@@ -18,14 +18,14 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 private class FakeBleTransport : BleTransport {
-    var listener: BleClientListener? = null
+    var callback: BleClientListener? = null
     var activeEpoch: Long = 0L
     val writtenFrames = mutableListOf<ByteArray>()
     var releaseSequencesSent = 0
     var pendingClearedCount = 0
 
     override fun setListener(clientListener: BleClientListener?) {
-        listener = clientListener
+        callback = clientListener
     }
 
     override fun isBluetoothSupported(): Boolean = true
@@ -35,7 +35,7 @@ private class FakeBleTransport : BleTransport {
 
     override fun connect(address: String, epoch: Long) {
         activeEpoch = epoch
-        listener?.onBleConnected(epoch, "C50C-BLE")
+        callback?.onBleConnected(epoch, "C50C-BLE")
     }
 
     override fun enqueueWrite(bytes: ByteArray, epoch: Long) {
@@ -127,7 +127,7 @@ class ChassisViewModelControlTest {
         assertTrue(fakeBle.writtenFrames.isEmpty())
 
         // Firmware reports NX owns control (owner = 3): Bluetooth cannot claim/preempt
-        fakeBle.listener?.onBleBytesReceived(
+        fakeBle.callback?.onBleBytesReceived(
             fakeBle.activeEpoch,
             buildPacket(owner = C50cProtocol.OWNER_NX, ownerStatus = 1)
         )
@@ -139,7 +139,7 @@ class ChassisViewModelControlTest {
 
         // NX releases (owner = 0): user explicitly claims control -> sends zero frame, waits for owner=4
         nowMs += 100L
-        fakeBle.listener?.onBleBytesReceived(
+        fakeBle.callback?.onBleBytesReceived(
             fakeBle.activeEpoch,
             buildPacket(statusByte = 0x28, owner = C50cProtocol.OWNER_NONE, ownerStatus = 0)
         )
@@ -152,7 +152,7 @@ class ChassisViewModelControlTest {
 
         // Firmware confirms owner = 4 and base ready (0x21) -> controls unlock
         nowMs += 50L
-        fakeBle.listener?.onBleBytesReceived(
+        fakeBle.callback?.onBleBytesReceived(
             fakeBle.activeEpoch,
             buildPacket(statusByte = 0x21, owner = C50cProtocol.OWNER_BLE, ownerStatus = 1)
         )
@@ -174,10 +174,10 @@ class ChassisViewModelControlTest {
         )
 
         vm.connectBleDevice(BleDeviceItem("AA:BB:CC:DD:EE:FF", "JDY-31", -50, true))
-        fakeBle.listener?.onBleBytesReceived(fakeBle.activeEpoch, buildPacket(statusByte = 0x28, owner = 0, ownerStatus = 0))
+        fakeBle.callback?.onBleBytesReceived(fakeBle.activeEpoch, buildPacket(statusByte = 0x28, owner = 0, ownerStatus = 0))
         vm.rearm()
         nowMs += 50L
-        fakeBle.listener?.onBleBytesReceived(fakeBle.activeEpoch, buildPacket(statusByte = 0x21, owner = 4, ownerStatus = 1))
+        fakeBle.callback?.onBleBytesReceived(fakeBle.activeEpoch, buildPacket(statusByte = 0x21, owner = 4, ownerStatus = 1))
         assertTrue(vm.uiState.value.canDrive)
 
         // 1. Holding Damiao jog blocks D-pad and lift inputs
@@ -212,7 +212,7 @@ class ChassisViewModelControlTest {
 
         // When fresh telemetry returns, previous D-pad gesture must NOT resurrect
         nowMs += 50L
-        fakeBle.listener?.onBleBytesReceived(fakeBle.activeEpoch, buildPacket(statusByte = 0x21, owner = 4, ownerStatus = 1))
+        fakeBle.callback?.onBleBytesReceived(fakeBle.activeEpoch, buildPacket(statusByte = 0x21, owner = 4, ownerStatus = 1))
         assertTrue(vm.uiState.value.canDrive)
         assertEquals(DpadDirection.NONE, vm.uiState.value.activeDpad)
         fakeBle.writtenFrames.clear()
