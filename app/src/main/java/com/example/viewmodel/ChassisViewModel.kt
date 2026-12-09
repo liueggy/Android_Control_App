@@ -9,6 +9,7 @@ import com.example.data.AppUpdateChecker
 import com.example.data.BleChassisClient
 import com.example.data.BleClientListener
 import com.example.data.BleDeviceItem
+import com.example.data.BleTransport
 import com.example.data.ChassisPreferences
 import com.example.data.UpdateCheckState
 import com.example.protocol.BleFrameParser
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class DpadDirection {
@@ -46,34 +48,51 @@ data class ChassisUiState(
     val paused: Boolean = true,
     val claimed: Boolean = false,
     val connectedDeviceLabel: String = "",
-    val infoMessage: String = "选择蓝牙设备后连接",
+    val infoMessage: String = "未连接底盘",
     val isErrorInfo: Boolean = false,
-    // Derived status labels (1:1 with tools/bluetooth_control.html)
+    // Derived status labels
     val connectionBadgeText: String = "未连接",
-    val controlStateText: String = "未就绪",
+    val controlStateText: String = "未连接",
+    val gateReasonText: String = "未连接",
     val enableStateText: String = "—",
     val powerStateText: String = "—",
     val isLowBattery: Boolean = false,
-    val feedbackStateText: String = "等待连接",
-    val feedbackAgeText: String = "等待更新",
+    val hasSystemFault: Boolean = false,
+    val feedbackStateText: String = "未连接",
+    val feedbackAgeText: String = "等待连接",
     val ownerLabelText: String = "无人控制",
+    val ownerCode: Int = C50cProtocol.OWNER_NONE,
+    val ownerFresh: Boolean = false,
+    val canClaimControl: Boolean = false,
+    val canReleaseControl: Boolean = false,
     val canDrive: Boolean = false,
     val feedbackFresh: Boolean = false,
+    val stopFeedbackText: String? = null,
     // Telemetry values
     val voltageV: Float = 0f,
     val cmdVx: Int = 0,
     val cmdWz: Int = 0,
     val leftWheelMms: Int = 0,
     val rightWheelMms: Int = 0,
+    val rawLeftWheelMms: Float = 0f,
+    val rawRightWheelMms: Float = 0f,
     val hasImu: Boolean = false,
     val acc: ImuVector = ImuVector(),
     val gyro: ImuVector = ImuVector(),
     // Damiao CAN position diagnostics (0x5c..0xa7)
     val damiaoFresh: Boolean = false,
     val damiaoValid: Boolean = false,
+    val damiaoAngleRad: Float = 0f,
+    val damiaoAngleDeg: Float = 0f,
+    val damiaoAngleText: String = "—",
+    val damiaoReplyCount: Int = 0,
     val damiaoStatusText: String = "等待蓝牙回传",
+    val activeDamiaoJog: Int = 0,
+    val canJogDamiao: Boolean = false,
     // Control inputs & settings
     val useJoystick: Boolean = false,
+    val show3dPreview: Boolean = true,
+    val reduceMotion: Boolean = false,
     val maxV: Int = C50cProtocol.DEFAULT_MAX_V,
     val maxW: Int = C50cProtocol.DEFAULT_MAX_W,
     val activeDpad: DpadDirection = DpadDirection.NONE,
@@ -93,9 +112,24 @@ data class ChassisUiState(
     val hasAvailableUpdate: Boolean = false
 )
 
-class ChassisViewModel(application: Application) : AndroidViewModel(application) {
-    private val preferences = ChassisPreferences(application.applicationContext)
-    private val bleClient = BleChassisClient(application.applicationContext)
+class ChassisViewModel internal constructor(
+    application: Application,
+    private val bleClient: BleTransport,
+    startBackgroundLoops: Boolean,
+    private val persistPreferences: Boolean,
+    private val clockMs: () -> Long
+) : AndroidViewModel(application) {
+
+    constructor(application: Application) : this(
+        application = application,
+        bleClient = BleChassisClient(application.applicationContext),
+        startBackgroundLoops = true,
+        persistPreferences = true,
+        clockMs = { SystemClock.elapsedRealtime() }
+    )
+
+    private val preferences: ChassisPreferences? =
+        if (persistPreferences) ChassisPreferences(application.applicationContext) else null
     private val bleParser = BleFrameParser()
     private val updateChecker = AppUpdateChecker()
 
@@ -143,11 +177,16 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
     private var activeDpad: DpadDirection = DpadDirection.NONE
     private var liftCmd: Int = C50cProtocol.LIFT_STOP_CMD
     private var activeLift: LiftDirection = LiftDirection.NONE
+    private var damiaoJog: Int = 0
+
     private var maxV: Int = C50cProtocol.DEFAULT_MAX_V
     private var maxW: Int = C50cProtocol.DEFAULT_MAX_W
     private var isInBackground: Boolean = false
 
-    private var infoMessage: String = "选择蓝牙设备后连接"
+    private var lastStopRequestedAtMs: Long = 0L
+    private var lastStopWasDamiao: Boolean = false
+
+    private var infoMessage: String = "未连接底盘"
     private var isErrorInfo: Boolean = false
 
     private var connectTimeoutJob: Job? = null
@@ -155,9 +194,15 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         attachBleListener()
-        loadSavedPreferences()
-        startCommandAndWatchdogLoops()
-        checkForUpdates(openDialog = false)
+        if (persistPreferences) {
+            loadSavedPreferences()
+            checkForUpdates(openDialog = false)
+        } else {
+            publishUiState(forceNumbers = true)
+        }
+        if (startBackgroundLoops) {
+            startCommandAndWatchdogLoops()
+        }
     }
 
     fun openUpdateDialog() {
@@ -197,7 +242,7 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
                         _uiState.update {
                             it.copy(
                                 updateCheckState = UpdateCheckState.Error(
-                                    err.message ?: "检查更新失败，请稍后重试"
+                                    err.message ?: "检查更新失败"
                                 )
                             )
                         }
@@ -207,17 +252,18 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun nowMs(): Long = SystemClock.elapsedRealtime()
+    private fun nowMs(): Long = clockMs()
 
     private fun loadSavedPreferences() {
+        val prefs = preferences ?: return
         viewModelScope.launch {
-            val saved = preferences.configFlow.first()
+            val saved = prefs.configFlow.first()
             synchronized(stateLock) {
                 if (!connected && !connecting) {
                     infoMessage = if (bleClient.isBluetoothSupported()) {
-                        "选择蓝牙设备后连接"
+                        "未连接底盘"
                     } else {
-                        "此设备不支持蓝牙"
+                        "设备不支持蓝牙"
                     }
                 }
                 maxV = saved.maxV
@@ -228,6 +274,8 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
                     maxV = saved.maxV,
                     maxW = saved.maxW,
                     useJoystick = saved.useJoystick,
+                    show3dPreview = saved.show3dPreview,
+                    reduceMotion = saved.reduceMotion,
                     infoMessage = infoMessage
                 )
             }
@@ -261,12 +309,15 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
                     connectTimeoutJob?.cancel()
                     connected = true
                     connecting = false
-                    claimed = true
-                    paused = false
+                    // Read-only telemetry observation first; explicit claim required to send 20Hz frames.
+                    claimed = false
+                    paused = true
                     connectedDeviceLabel = deviceName
                     resetFeedbackLocked()
                     clearGestureLocked()
-                    infoMessage = deviceName.ifBlank { "蓝牙已连接" }
+                    lastStopRequestedAtMs = 0L
+                    lastStopWasDamiao = false
+                    infoMessage = "${deviceName.ifBlank { "已连接" }} · 点申请控制"
                     isErrorInfo = false
                 }
                 publishUiState(forceNumbers = true)
@@ -276,6 +327,7 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
                 synchronized(stateLock) {
                     if (epoch != connectionEpoch) return
                     connectTimeoutJob?.cancel()
+                    val hadActiveMotion = isAnyMotionActiveLocked()
                     connected = false
                     connecting = false
                     claimed = false
@@ -284,6 +336,9 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
                     bleClient.clearPending()
                     clearGestureLocked()
                     resetFeedbackLocked()
+                    if (hadActiveMotion) {
+                        lastStopRequestedAtMs = nowMs()
+                    }
                     infoMessage = message
                     isErrorInfo = false
                 }
@@ -331,7 +386,12 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
                                 hasImu = true
                                 enabled = t.enabled
                                 ready = (owner == C50cProtocol.OWNER_BLE && ownerStatus == 1)
-                                if (!canDriveLocked(now)) clearGestureLocked()
+                                if (!canDriveLocked(now)) {
+                                    clearGestureLocked()
+                                } else if (infoMessage == "等待控制确认") {
+                                    infoMessage = "已获蓝牙控制"
+                                    isErrorInfo = false
+                                }
                                 shouldPublish = true
                             }
                             is ParsedBleFrame.Owner -> {
@@ -340,7 +400,20 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
                                 ownerStatus = o.ownerStatus
                                 ownerAtMs = now
                                 ready = (owner == C50cProtocol.OWNER_BLE && ownerStatus == 1)
-                                if (!canDriveLocked(now)) clearGestureLocked()
+                                if (owner == C50cProtocol.OWNER_NX && (claimed || !paused)) {
+                                    // Bluetooth cannot preempt NX; drop pending claim cleanly.
+                                    clearGestureLocked()
+                                    bleClient.clearPending()
+                                    claimed = false
+                                    paused = true
+                                    infoMessage = "NX 占用中，蓝牙不可抢占"
+                                    isErrorInfo = true
+                                } else if (!canDriveLocked(now)) {
+                                    clearGestureLocked()
+                                } else if (infoMessage == "等待控制确认") {
+                                    infoMessage = "已获蓝牙控制"
+                                    isErrorInfo = false
+                                }
                                 shouldPublish = true
                             }
                             is ParsedBleFrame.Damiao -> {
@@ -349,6 +422,10 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
                                 damiaoValid = d.valid
                                 damiaoAngleRad = d.angleRad
                                 damiaoReplyCount = d.replyCount
+                                if (!d.valid && damiaoJog != 0) {
+                                    clearGestureLocked()
+                                    bleClient.clearPending()
+                                }
                                 shouldPublish = true
                             }
                         }
@@ -373,50 +450,90 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun startCommandAndWatchdogLoops() {
-        // 20Hz teleoperation heartbeat (50ms) matching setInterval(tickSend, 50)
         viewModelScope.launch {
             while (isActive) {
                 delay(C50cProtocol.SEND_INTERVAL_MS)
                 tickSend()
             }
         }
-        // 10Hz freshness watchdog (100ms) for telemetry & Damiao CAN timeouts
         viewModelScope.launch {
             while (isActive) {
                 delay(C50cProtocol.WATCHDOG_INTERVAL_MS)
-                var changed = false
-                synchronized(stateLock) {
-                    val now = nowMs()
-                    if (!feedbackFreshLocked(now) &&
-                        (jx != 0f || jy != 0f || activeDpad != DpadDirection.NONE || liftCmd != 0)
-                    ) {
-                        clearGestureLocked()
-                        changed = true
-                    }
-                }
-                publishUiState(forceNumbers = changed)
+                watchdogStep()
             }
         }
     }
 
+    internal fun tickSendForTest() = tickSend()
+
+    internal fun tickWatchdogForTest() = watchdogStep()
+
+    private fun watchdogStep() {
+        var changed = false
+        synchronized(stateLock) {
+            val now = nowMs()
+            val driveAllowed = canDriveLocked(now)
+            val dmFreshAndValid = damiaoFreshLocked(now) && damiaoValid
+            if ((!driveAllowed && isAnyMotionActiveLocked()) ||
+                (damiaoJog != 0 && !dmFreshAndValid)
+            ) {
+                val wasJog = damiaoJog != 0
+                clearGestureLocked()
+                bleClient.clearPending()
+                lastStopRequestedAtMs = now
+                lastStopWasDamiao = wasJog
+                changed = true
+            }
+        }
+        publishUiState(forceNumbers = changed)
+    }
+
     fun updateMaxV(value: Int) {
         val clamped = value.coerceIn(C50cProtocol.MIN_V, C50cProtocol.MAX_V)
-        synchronized(stateLock) { maxV = clamped }
+        val currentMaxW: Int
+        synchronized(stateLock) {
+            maxV = clamped
+            currentMaxW = maxW
+        }
         _uiState.update { it.copy(maxV = clamped) }
-        viewModelScope.launch { preferences.saveLimits(clamped, maxW) }
+        preferences?.let { prefs ->
+            viewModelScope.launch { prefs.saveLimits(clamped, currentMaxW) }
+        }
     }
 
     fun updateMaxW(value: Int) {
         val clamped = value.coerceIn(C50cProtocol.MIN_W, C50cProtocol.MAX_W)
-        synchronized(stateLock) { maxW = clamped }
+        val currentMaxV: Int
+        synchronized(stateLock) {
+            maxW = clamped
+            currentMaxV = maxV
+        }
         _uiState.update { it.copy(maxW = clamped) }
-        viewModelScope.launch { preferences.saveLimits(maxV, clamped) }
+        preferences?.let { prefs ->
+            viewModelScope.launch { prefs.saveLimits(currentMaxV, clamped) }
+        }
     }
 
     fun setUseJoystick(useJoystick: Boolean) {
         stopHeld()
         _uiState.update { it.copy(useJoystick = useJoystick) }
-        viewModelScope.launch { preferences.saveUseJoystick(useJoystick) }
+        preferences?.let { prefs ->
+            viewModelScope.launch { prefs.saveUseJoystick(useJoystick) }
+        }
+    }
+
+    fun setShow3dPreview(show: Boolean) {
+        _uiState.update { it.copy(show3dPreview = show) }
+        preferences?.let { prefs ->
+            viewModelScope.launch { prefs.saveShow3dPreview(show) }
+        }
+    }
+
+    fun setReduceMotion(reduce: Boolean) {
+        _uiState.update { it.copy(reduceMotion = reduce) }
+        preferences?.let { prefs ->
+            viewModelScope.launch { prefs.saveReduceMotion(reduce) }
+        }
     }
 
     // --- BLE Scanner & Connection ---
@@ -427,11 +544,11 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
 
     fun openBleScanner(scanAll: Boolean) {
         if (!bleClient.isBluetoothSupported()) {
-            setInfo("此设备不支持蓝牙", isError = true)
+            setInfo("设备不支持蓝牙", isError = true)
             return
         }
         if (!bleClient.isBluetoothEnabled()) {
-            setInfo("请先开启手机蓝牙", isError = true)
+            setInfo("请先开启蓝牙", isError = true)
             return
         }
         _uiState.update {
@@ -488,7 +605,8 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
             connectedDeviceLabel = device.name
             resetFeedbackLocked()
             clearGestureLocked()
-            infoMessage = "正在连接 ${device.name}..."
+            lastStopRequestedAtMs = 0L
+            infoMessage = "连接 ${device.name}..."
             isErrorInfo = false
         }
         publishUiState(forceNumbers = true)
@@ -503,7 +621,7 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
                     connected = false
                     claimed = false
                     paused = true
-                    infoMessage = "蓝牙连接超时，请重试"
+                    infoMessage = "蓝牙连接超时"
                     isErrorInfo = true
                 }
             }
@@ -525,12 +643,17 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
         val wasConnected: Boolean
         val epoch: Long
         synchronized(stateLock) {
+            val wasJog = damiaoJog != 0
             clearGestureLocked()
             bleClient.clearPending()
             wasConnected = connected
             epoch = connectionEpoch
             paused = true
             claimed = false
+            if (wasConnected) {
+                lastStopRequestedAtMs = nowMs()
+                lastStopWasDamiao = wasJog
+            }
         }
         publishUiState(forceNumbers = true)
         if (!wasConnected) return
@@ -546,25 +669,41 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun rearm() {
-        val epoch: Long
+        var shouldWriteZero = false
+        var epoch = 0L
         synchronized(stateLock) {
             clearGestureLocked()
             bleClient.clearPending()
             if (!connected) return
-            epoch = connectionEpoch
-            paused = false
-            claimed = true
-            infoMessage = "已申请蓝牙控制"
-            isErrorInfo = false
+            val now = nowMs()
+            if (ownerFreshLocked(now) && owner == C50cProtocol.OWNER_NX) {
+                claimed = false
+                paused = true
+                infoMessage = "NX 占用中，蓝牙不可抢占"
+                isErrorInfo = true
+            } else {
+                epoch = connectionEpoch
+                paused = false
+                claimed = true
+                lastStopRequestedAtMs = 0L
+                infoMessage = if (canDriveLocked(now)) "已获蓝牙控制" else "等待控制确认"
+                isErrorInfo = false
+                shouldWriteZero = true
+            }
         }
-        bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, 0, false), epoch)
+        if (shouldWriteZero) {
+            bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, 0, false), epoch)
+        }
         publishUiState(forceNumbers = true)
     }
 
     fun disconnect() {
         viewModelScope.launch {
             connectTimeoutJob?.cancel()
-            releaseControlInternal()
+            val shouldSendRelease = synchronized(stateLock) { connected && (claimed || !paused) }
+            if (shouldSendRelease) {
+                releaseControlInternal()
+            }
             val nextEpoch: Long
             synchronized(stateLock) {
                 nextEpoch = ++connectionEpoch
@@ -576,6 +715,7 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
                 connectedDeviceLabel = ""
                 clearGestureLocked()
                 resetFeedbackLocked()
+                lastStopRequestedAtMs = 0L
                 infoMessage = "连接已断开"
                 isErrorInfo = false
             }
@@ -584,103 +724,142 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Motion & Lift Input Handlers ---
+    // --- Motion, Lift & Damiao Input Handlers (Strict 3-Way Mutual Exclusion) ---
+
+    private fun isDrivingLocked(): Boolean =
+        activeDpad != DpadDirection.NONE || jx != 0f || jy != 0f
+
+    private fun isLiftingLocked(): Boolean =
+        activeLift != LiftDirection.NONE || liftCmd != C50cProtocol.LIFT_STOP_CMD
+
+    private fun isJoggingLocked(): Boolean = damiaoJog != 0
+
+    private fun isAnyMotionActiveLocked(): Boolean =
+        isDrivingLocked() || isLiftingLocked() || isJoggingLocked()
+
+    fun onMultiTouchConflict() {
+        stopHeld()
+    }
 
     fun setDpadInput(direction: DpadDirection) {
-        var shouldSendZero = false
+        if (direction == DpadDirection.NONE) {
+            val wasDriving = synchronized(stateLock) { isDrivingLocked() }
+            if (wasDriving) stopHeld()
+            return
+        }
         synchronized(stateLock) {
-            if (direction == DpadDirection.NONE) {
-                shouldSendZero = true
-            } else {
-                if (!canDriveLocked(nowMs())) return
-                activeDpad = direction
-                when (direction) {
-                    DpadDirection.FORWARD -> {
-                        jx = 0f
-                        jy = -1f
-                    }
-                    DpadDirection.BACKWARD -> {
-                        jx = 0f
-                        jy = 1f
-                    }
-                    DpadDirection.LEFT -> {
-                        jx = -1f
-                        jy = 0f
-                    }
-                    DpadDirection.RIGHT -> {
-                        jx = 1f
-                        jy = 0f
-                    }
-                    DpadDirection.NONE -> {
-                        jx = 0f
-                        jy = 0f
-                    }
+            if (!canDriveLocked(nowMs()) || isLiftingLocked() || isJoggingLocked()) return
+            activeDpad = direction
+            lastStopRequestedAtMs = 0L
+            when (direction) {
+                DpadDirection.FORWARD -> {
+                    jx = 0f
+                    jy = -1f
+                }
+                DpadDirection.BACKWARD -> {
+                    jx = 0f
+                    jy = 1f
+                }
+                DpadDirection.LEFT -> {
+                    jx = -1f
+                    jy = 0f
+                }
+                DpadDirection.RIGHT -> {
+                    jx = 1f
+                    jy = 0f
+                }
+                DpadDirection.NONE -> {
+                    jx = 0f
+                    jy = 0f
                 }
             }
         }
-        if (shouldSendZero) {
-            stopHeld()
-        } else {
-            publishUiState(forceNumbers = false)
-        }
+        publishUiState(forceNumbers = false)
     }
 
     fun setJoystickInput(x: Float, y: Float) {
         synchronized(stateLock) {
-            if (!canDriveLocked(nowMs())) return
+            if (!canDriveLocked(nowMs()) || isLiftingLocked() || isJoggingLocked()) return
             activeDpad = DpadDirection.NONE
             jx = x.coerceIn(-1f, 1f)
             jy = y.coerceIn(-1f, 1f)
+            if (jx != 0f || jy != 0f) {
+                lastStopRequestedAtMs = 0L
+            }
         }
         publishUiState(forceNumbers = false)
     }
 
     fun setKeyboardVector(x: Float, y: Float) {
         if (x == 0f && y == 0f) {
-            stopHeld()
+            val wasDriving = synchronized(stateLock) { isDrivingLocked() }
+            if (wasDriving) stopHeld()
             return
         }
         synchronized(stateLock) {
-            if (!canDriveLocked(nowMs())) return
+            if (!canDriveLocked(nowMs()) || isLiftingLocked() || isJoggingLocked()) return
             activeDpad = DpadDirection.NONE
             jx = x.coerceIn(-1f, 1f)
             jy = y.coerceIn(-1f, 1f)
+            lastStopRequestedAtMs = 0L
         }
         publishUiState(forceNumbers = false)
     }
 
-    private var damiaoJog = 0
-
     fun setDamiaoJog(direction: Int) {
         if (direction == 0) {
-            stopHeld()
+            val wasJogging = synchronized(stateLock) { damiaoJog != 0 }
+            if (wasJogging) stopHeldInternal(fromDamiao = true)
             return
         }
+        var epochToSend = 0L
+        var accepted = false
         synchronized(stateLock) {
             val now = nowMs()
-            if (direction !in -1..1 || !canDriveLocked(now) || !damiaoValid ||
-                damiaoLastRxAtMs == 0L ||
-                now - damiaoLastRxAtMs > C50cProtocol.DAMIAO_FRESH_MS) return
+            if (direction !in -1..1 ||
+                !canDriveLocked(now) ||
+                isDrivingLocked() ||
+                isLiftingLocked() ||
+                !damiaoValid ||
+                !damiaoFreshLocked(now)
+            ) {
+                return
+            }
             clearGestureLocked()
             bleClient.clearPending()
             damiaoJog = direction
+            lastStopRequestedAtMs = 0L
+            lastStopWasDamiao = false
+            epochToSend = connectionEpoch
+            accepted = true
+        }
+        if (accepted) {
+            bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, jog = direction), epochToSend)
+            publishUiState(forceNumbers = false)
         }
     }
 
     fun setLiftInput(direction: LiftDirection) {
+        if (direction == LiftDirection.NONE) {
+            stopLift()
+            return
+        }
+        var epochToSend = 0L
+        var liftToSend = C50cProtocol.LIFT_STOP_CMD
         synchronized(stateLock) {
-            if (direction == LiftDirection.NONE) {
-                activeLift = LiftDirection.NONE
-                liftCmd = C50cProtocol.LIFT_STOP_CMD
-            } else {
-                if (!canDriveLocked(nowMs())) return
-                activeLift = direction
-                liftCmd = when (direction) {
-                    LiftDirection.UP -> C50cProtocol.LIFT_UP_CMD
-                    LiftDirection.DOWN -> C50cProtocol.LIFT_DOWN_CMD
-                    LiftDirection.NONE -> C50cProtocol.LIFT_STOP_CMD
-                }
+            if (!canDriveLocked(nowMs()) || isDrivingLocked() || isJoggingLocked()) return
+            activeLift = direction
+            liftCmd = when (direction) {
+                LiftDirection.UP -> C50cProtocol.LIFT_UP_CMD
+                LiftDirection.DOWN -> C50cProtocol.LIFT_DOWN_CMD
+                LiftDirection.NONE -> C50cProtocol.LIFT_STOP_CMD
             }
+            lastStopRequestedAtMs = 0L
+            epochToSend = connectionEpoch
+            liftToSend = liftCmd
+        }
+        if (liftToSend != C50cProtocol.LIFT_STOP_CMD) {
+            bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, liftToSend, false), epochToSend)
         }
         publishUiState(forceNumbers = false)
     }
@@ -690,11 +869,16 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
         var vxNow = 0
         var wzNow = 0
         synchronized(stateLock) {
+            val wasLifting = isLiftingLocked()
             activeLift = LiftDirection.NONE
             liftCmd = C50cProtocol.LIFT_STOP_CMD
             val now = nowMs()
-            val ok = canDriveLocked(now)
-            shouldSendNow = connected && !paused && claimed
+            if (connected && wasLifting) {
+                lastStopRequestedAtMs = now
+                lastStopWasDamiao = false
+            }
+            val ok = canDriveLocked(now) && !isJoggingLocked()
+            shouldSendNow = connected && !paused && claimed && !isJoggingLocked()
             vxNow = if (ok) C50cProtocol.computeTargetVx(jy, maxV) else 0
             wzNow = if (ok) C50cProtocol.computeTargetWz(jx, maxW) else 0
         }
@@ -705,10 +889,19 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun stopHeld() {
+        stopHeldInternal(fromDamiao = false)
+    }
+
+    private fun stopHeldInternal(fromDamiao: Boolean) {
         var sendZeroNow = false
         synchronized(stateLock) {
+            val wasDamiao = fromDamiao || damiaoJog != 0
             clearGestureLocked()
             bleClient.clearPending()
+            if (connected) {
+                lastStopRequestedAtMs = nowMs()
+                lastStopWasDamiao = wasDamiao
+            }
             sendZeroNow = connected && !paused && claimed
         }
         if (sendZeroNow) {
@@ -753,12 +946,15 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
             val now = nowMs()
             val driveAllowed = canDriveLocked(now)
             if (damiaoJog != 0) {
-                if (driveAllowed && damiaoValid &&
-                    now - damiaoLastRxAtMs <= C50cProtocol.DAMIAO_FRESH_MS) {
-                    bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, jog = damiaoJog), connectionEpoch)
+                if (driveAllowed && damiaoValid && damiaoFreshLocked(now)) {
+                    bleClient.enqueueWrite(
+                        C50cProtocol.buildBleFrame(0, 0, jog = damiaoJog),
+                        connectionEpoch
+                    )
                     return
                 }
                 clearGestureLocked()
+                bleClient.clearPending()
             }
             if (!driveAllowed) {
                 clearGestureLocked()
@@ -782,6 +978,12 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
 
     private fun feedbackFreshLocked(now: Long): Boolean =
         hasTelemetry && fresh && (now - lastRxAtMs) < C50cProtocol.FEEDBACK_FRESH_MS
+
+    private fun ownerFreshLocked(now: Long): Boolean =
+        ownerAtMs > 0L && (now - ownerAtMs) < C50cProtocol.FEEDBACK_FRESH_MS
+
+    private fun damiaoFreshLocked(now: Long): Boolean =
+        connected && damiaoLastRxAtMs > 0L && (now - damiaoLastRxAtMs) <= C50cProtocol.DAMIAO_FRESH_MS
 
     private fun canDriveLocked(now: Long): Boolean =
         C50cProtocol.canDriveBle(
@@ -837,13 +1039,16 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
 
     private fun publishUiState(forceNumbers: Boolean) {
         val now = nowMs()
-        val updateNumbers = forceNumbers || (now - lastPublishedNumberAtMs >= 120L)
+        val updateNumbers = forceNumbers || (now - lastPublishedNumberAtMs >= 100L)
         if (updateNumbers) lastPublishedNumberAtMs = now
 
         val snapshot = synchronized(stateLock) {
             val fbFresh = feedbackFreshLocked(now)
+            val ownFresh = ownerFreshLocked(now)
             val driveOk = canDriveLocked(now)
-            val dmFresh = connected && damiaoLastRxAtMs > 0L && (now - damiaoLastRxAtMs) <= C50cProtocol.DAMIAO_FRESH_MS
+            val dmFresh = damiaoFreshLocked(now)
+            val dmValidNow = dmFresh && damiaoValid && damiaoAngleRad.isFinite()
+
             val dmStatusText = C50cProtocol.formatDamiaoStatus(
                 connected = connected,
                 fresh = dmFresh,
@@ -851,36 +1056,74 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
                 angleRad = damiaoAngleRad,
                 replyCount = damiaoReplyCount
             )
+            val dmAngleText = C50cProtocol.formatDamiaoAngleDeg(
+                connected = connected,
+                fresh = dmFresh,
+                valid = damiaoValid,
+                angleRad = damiaoAngleRad
+            )
+
+            val gateReason = C50cProtocol.describeControlGate(
+                connected = connected,
+                connecting = connecting,
+                paused = paused,
+                claimed = claimed,
+                ready = ready,
+                hasTelemetry = hasTelemetry,
+                feedbackFresh = fbFresh,
+                ownerFresh = ownFresh,
+                owner = owner,
+                statusByte = statusByte
+            )
 
             val connText = when {
                 connecting -> "连接中"
-                connected -> "蓝牙已连接"
+                connected -> "已连接"
                 else -> "未连接"
             }
-            val ctrlText = when {
-                !connected -> "未就绪"
-                paused -> "已释放"
-                driveOk -> "可控制"
-                else -> "等待就绪"
-            }
             val enableText = if (fbFresh) {
-                if ((statusByte and C50cProtocol.STATUS_BIT_ENABLED) != 0) "已开启" else "已关闭"
+                if ((statusByte and C50cProtocol.STATUS_BIT_ENABLED) != 0) "已使能" else "未使能"
             } else {
                 "—"
             }
             val lowBat = fbFresh && ((statusByte and C50cProtocol.STATUS_BIT_LOW_BATTERY) != 0)
-            val powerText = if (fbFresh) {
-                if (lowBat) "电量偏低" else "正常"
-            } else {
-                "—"
+            val sysFault = fbFresh && ((statusByte and C50cProtocol.STATUS_BIT_SYSTEM_FAULT) != 0)
+            val powerText = when {
+                !fbFresh -> "—"
+                sysFault -> "故障"
+                lowBat -> "低电量"
+                else -> "正常"
             }
             val fbStateText = when {
-                !connected -> "等待连接"
-                fbFresh -> "正常"
-                else -> "等待更新"
+                !connected -> "未连接"
+                !hasTelemetry -> "待回包"
+                fbFresh && ownFresh -> "实时"
+                else -> "已过期"
             }
-            val fbAgeText = if (fbFresh) "实时更新" else "等待更新"
-            val ownerText = C50cProtocol.ownerLabel(owner, fbFresh)
+            val fbAgeText = when {
+                !connected -> "等待连接"
+                fbFresh -> "实时更新"
+                hasTelemetry -> "反馈已过期"
+                else -> "等待回包"
+            }
+            val ownerText = C50cProtocol.ownerLabel(owner, ownFresh)
+
+            val nxOccupied = ownFresh && owner == C50cProtocol.OWNER_NX
+            val canClaim = connected && (!claimed || paused) && !nxOccupied
+            val canRelease = connected && (claimed || !paused)
+            val canJog = driveOk && dmValidNow && !isDrivingLocked() && !isLiftingLocked()
+
+            val stopBanner = if (lastStopRequestedAtMs > 0L && (now - lastStopRequestedAtMs) <= 2200L) {
+                when {
+                    !connected || !fbFresh -> "已请求停止 · 反馈未确认"
+                    lastStopWasDamiao && !dmValidNow -> "已请求停止 · CAN 未确认"
+                    lastStopWasDamiao -> "已松开点动"
+                    abs(targetLeftMms) <= 6.0 && abs(targetRightMms) <= 6.0 -> "已停稳（轮速 0）"
+                    else -> "已请求停止 · 减速中"
+                }
+            } else {
+                null
+            }
 
             val prev = _uiState.value
             prev.copy(
@@ -892,32 +1135,47 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
                 infoMessage = infoMessage,
                 isErrorInfo = isErrorInfo,
                 connectionBadgeText = connText,
-                controlStateText = ctrlText,
+                controlStateText = gateReason,
+                gateReasonText = gateReason,
                 enableStateText = enableText,
                 powerStateText = powerText,
                 isLowBattery = lowBat,
+                hasSystemFault = sysFault,
                 feedbackStateText = fbStateText,
                 feedbackAgeText = fbAgeText,
                 ownerLabelText = ownerText,
+                ownerCode = if (ownFresh) owner else C50cProtocol.OWNER_NONE,
+                ownerFresh = ownFresh,
+                canClaimControl = canClaim,
+                canReleaseControl = canRelease,
                 canDrive = driveOk,
                 feedbackFresh = fbFresh,
+                stopFeedbackText = stopBanner,
                 voltageV = if (updateNumbers) {
                     if (fbFresh) targetVoltageV.toFloat() else 0f
                 } else prev.voltageV,
-                cmdVx = if (updateNumbers) targetCmdVx else prev.cmdVx,
-                cmdWz = if (updateNumbers) targetCmdWz else prev.cmdWz,
+                cmdVx = targetCmdVx,
+                cmdWz = targetCmdWz,
                 leftWheelMms = if (updateNumbers) {
                     if (fbFresh) ((targetLeftMms / 5.0).roundToInt() * 5) else 0
                 } else prev.leftWheelMms,
                 rightWheelMms = if (updateNumbers) {
                     if (fbFresh) ((targetRightMms / 5.0).roundToInt() * 5) else 0
                 } else prev.rightWheelMms,
+                rawLeftWheelMms = if (fbFresh) targetLeftMms.toFloat() else 0f,
+                rawRightWheelMms = if (fbFresh) targetRightMms.toFloat() else 0f,
                 hasImu = hasImu && fbFresh,
                 acc = if (updateNumbers) targetAcc else prev.acc,
                 gyro = if (updateNumbers) targetGyro else prev.gyro,
                 damiaoFresh = dmFresh,
-                damiaoValid = dmFresh && damiaoValid,
+                damiaoValid = dmValidNow,
+                damiaoAngleRad = if (dmValidNow) damiaoAngleRad else prev.damiaoAngleRad,
+                damiaoAngleDeg = if (dmValidNow) C50cProtocol.radToDeg(damiaoAngleRad) else prev.damiaoAngleDeg,
+                damiaoAngleText = dmAngleText,
+                damiaoReplyCount = damiaoReplyCount,
                 damiaoStatusText = dmStatusText,
+                activeDamiaoJog = damiaoJog,
+                canJogDamiao = canJog,
                 maxV = maxV,
                 maxW = maxW,
                 activeDpad = activeDpad,

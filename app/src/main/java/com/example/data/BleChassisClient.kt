@@ -45,6 +45,19 @@ interface BleClientListener {
     fun onBleWriteFailed(epoch: Long, message: String)
 }
 
+interface BleTransport {
+    fun setListener(clientListener: BleClientListener?)
+    fun isBluetoothSupported(): Boolean
+    fun isBluetoothEnabled(): Boolean
+    fun startScan(scanAll: Boolean)
+    fun stopScan()
+    fun connect(address: String, epoch: Long)
+    fun enqueueWrite(bytes: ByteArray, epoch: Long)
+    suspend fun sendReleaseSequence(epoch: Long)
+    fun clearPending()
+    fun disconnect(newEpoch: Long)
+}
+
 private data class PendingBleWrite(
     val bytes: ByteArray,
     val epoch: Long,
@@ -53,7 +66,7 @@ private data class PendingBleWrite(
 
 class BleChassisClient(
     private val context: Context
-) {
+) : BleTransport {
     private val bluetoothManager: BluetoothManager? =
         context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val bluetoothAdapter: BluetoothAdapter?
@@ -88,16 +101,16 @@ class BleChassisClient(
     @Volatile
     private var cccdDeferred: CompletableDeferred<Boolean>? = null
 
-    fun setListener(clientListener: BleClientListener?) {
+    override fun setListener(clientListener: BleClientListener?) {
         listener = clientListener
     }
 
-    fun isBluetoothSupported(): Boolean = bluetoothAdapter != null
+    override fun isBluetoothSupported(): Boolean = bluetoothAdapter != null
 
-    fun isBluetoothEnabled(): Boolean = bluetoothAdapter?.isEnabled == true
+    override fun isBluetoothEnabled(): Boolean = bluetoothAdapter?.isEnabled == true
 
     @SuppressLint("MissingPermission")
-    fun startScan(scanAll: Boolean) {
+    override fun startScan(scanAll: Boolean) {
         stopScan()
         val adapter = bluetoothAdapter
         if (adapter == null) {
@@ -193,7 +206,7 @@ class BleChassisClient(
     }
 
     @SuppressLint("MissingPermission")
-    fun stopScan() {
+    override fun stopScan() {
         scanStopJob?.cancel()
         scanStopJob = null
         val cb = activeScanCallback ?: return
@@ -206,7 +219,7 @@ class BleChassisClient(
     }
 
     @SuppressLint("MissingPermission")
-    fun connect(address: String, epoch: Long) {
+    override fun connect(address: String, epoch: Long) {
         stopScan()
         closeGattInternal()
         activeEpoch = epoch
@@ -304,7 +317,6 @@ class BleChassisClient(
                     writeChar = writer
                     notifyChar = notifier
                     listener?.onBleConnected(epoch, deviceLabel)
-                    enqueueWrite(C50cProtocol.buildBleFrame(0, 0, 0, false), epoch)
                 }
             }
 
@@ -364,7 +376,7 @@ class BleChassisClient(
      * At most one in-flight write and one latest pending replacement; stale queued commands
      * older than 150ms are never replayed.
      */
-    fun enqueueWrite(bytes: ByteArray, epoch: Long) {
+    override fun enqueueWrite(bytes: ByteArray, epoch: Long) {
         if (writeChar == null || activeGatt == null || epoch != activeEpoch) return
         pendingWrite = PendingBleWrite(
             bytes = bytes.copyOf(),
@@ -382,18 +394,18 @@ class BleChassisClient(
      * Sends zero-velocity frame followed by release frame (0x10) so STM32 stops
      * holding Bluetooth UART control heartbeat.
      */
-    suspend fun sendReleaseSequence(epoch: Long) {
+    override suspend fun sendReleaseSequence(epoch: Long) {
         clearPending()
         if (writeChar == null || activeGatt == null || epoch != activeEpoch) return
         writeSingleFrame(C50cProtocol.buildBleFrame(0, 0, 0, false), epoch)
         writeSingleFrame(C50cProtocol.buildBleFrame(0, 0, 0, true), epoch)
     }
 
-    fun clearPending() {
+    override fun clearPending() {
         pendingWrite = null
     }
 
-    fun disconnect(newEpoch: Long) {
+    override fun disconnect(newEpoch: Long) {
         activeEpoch = newEpoch
         pendingWrite = null
         stopScan()

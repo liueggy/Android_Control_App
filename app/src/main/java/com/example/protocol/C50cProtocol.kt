@@ -4,6 +4,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class ImuVector(
@@ -64,9 +65,20 @@ object C50cProtocol {
     const val WATCHDOG_INTERVAL_MS = 100L
 
     const val STATUS_BIT_BASE_READY = 0x01
+    const val STATUS_BIT_UART_TIMEOUT = 0x02
+    const val STATUS_BIT_UART_RX_ERROR = 0x04
+    const val STATUS_BIT_UART_WAIT = 0x08
+    const val STATUS_BIT_SOFT_STOP = 0x10
     const val STATUS_BIT_ENABLED = 0x20 // 32
     const val STATUS_BIT_LOW_BATTERY = 0x40 // 64
+    const val STATUS_BIT_SYSTEM_FAULT = 0x80 // 128
     const val STATUS_FAULT_MASK = 0xCE
+
+    const val DAMIAO_JOG_STEP_RAD = 0.05f
+    const val DAMIAO_JOG_STEP_DEG = 2.9f
+    const val DAMIAO_MAX_SPEED_RAD_S = 0.2f
+    const val DRIVE_WHEEL_RADIUS_MM = 85f
+    const val OMNI_WHEEL_RADIUS_MM = 76f
 
     const val OWNER_NONE = 0
     const val OWNER_NX = 3
@@ -167,10 +179,70 @@ object C50cProtocol {
         if (!feedbackFresh) return "无人控制"
         return when (owner) {
             OWNER_NONE -> "无人控制"
-            OWNER_NX -> "NX 控制"
+            OWNER_NX -> "NX 占用"
             OWNER_BLE -> "蓝牙控制"
             else -> "等待就绪"
         }
+    }
+
+    fun radToDeg(rad: Float): Float =
+        if (rad.isFinite()) (rad * 180.0 / Math.PI).toFloat() else 0f
+
+    /**
+     * Pure display-layer angle smoothing with jump/discontinuity guard so power-cycle resets
+     * or wrap jumps snap directly instead of spinning the 3D turret a full circle.
+     */
+    fun stepInterpolatedAngleRad(
+        displayRad: Float,
+        targetRad: Float,
+        alpha: Float,
+        maxSmoothJumpRad: Float = 0.8f
+    ): Float {
+        if (!targetRad.isFinite()) return if (displayRad.isFinite()) displayRad else 0f
+        if (!displayRad.isFinite()) return targetRad
+        val delta = targetRad - displayRad
+        if (abs(delta) > maxSmoothJumpRad) return targetRad
+        return displayRad + delta * alpha.coerceIn(0f, 1f)
+    }
+
+    fun formatDamiaoAngleDeg(
+        connected: Boolean,
+        fresh: Boolean,
+        valid: Boolean,
+        angleRad: Float
+    ): String {
+        if (!connected) return "—"
+        if (!fresh) return "已过期"
+        if (!valid || !angleRad.isFinite()) return "待回包"
+        return String.format(Locale.US, "%+.1f°", radToDeg(angleRad))
+    }
+
+    fun describeControlGate(
+        connected: Boolean,
+        connecting: Boolean,
+        paused: Boolean,
+        claimed: Boolean,
+        ready: Boolean,
+        hasTelemetry: Boolean,
+        feedbackFresh: Boolean,
+        ownerFresh: Boolean,
+        owner: Int,
+        statusByte: Int
+    ): String {
+        if (connecting && !connected) return "连接中"
+        if (!connected) return "未连接"
+        if (!hasTelemetry) return "等待回包"
+        if (!feedbackFresh || !ownerFresh) return "反馈过期"
+        if ((statusByte and STATUS_BIT_SYSTEM_FAULT) != 0) return "底盘故障"
+        if ((statusByte and STATUS_BIT_LOW_BATTERY) != 0) return "低电禁行"
+        if ((statusByte and STATUS_BIT_ENABLED) == 0) return "电机未使能"
+        if (owner == OWNER_NX) return "NX 占用"
+        if (paused || !claimed) return "待申请"
+        if (owner != OWNER_BLE || !ready || (statusByte and STATUS_BIT_BASE_READY) == 0) {
+            return "等待确认"
+        }
+        if ((statusByte and STATUS_FAULT_MASK) != 0) return "链路未就绪"
+        return "已获控制"
     }
 
     fun formatDamiaoStatus(

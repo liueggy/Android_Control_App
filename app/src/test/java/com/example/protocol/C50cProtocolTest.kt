@@ -29,6 +29,72 @@ class C50cProtocolTest {
         assertEquals(-400, C50cProtocol.readS16(rel, 5))
         assertEquals(-400, C50cProtocol.readS16(rel, 7))
         assertEquals(C50cProtocol.xorBytes(rel, 9), rel[9].toInt() and 0xFF)
+
+        // Damiao single-step jog hold frames (0x20 reverse, 0x21 forward, zero wheel/lift)
+        val jogNeg = C50cProtocol.buildBleFrame(vx = 0, wz = 0, lift = 0, release = false, jog = -1)
+        assertEquals(0x20, jogNeg[1].toInt() and 0xFF)
+        assertEquals(C50cProtocol.xorBytes(jogNeg, 9), jogNeg[9].toInt() and 0xFF)
+
+        val jogPos = C50cProtocol.buildBleFrame(vx = 0, wz = 0, lift = 0, release = false, jog = 1)
+        assertEquals(0x21, jogPos[1].toInt() and 0xFF)
+        assertEquals(C50cProtocol.xorBytes(jogPos, 9), jogPos[9].toInt() and 0xFF)
+    }
+
+    @Test
+    fun describeControlGateAndAngleInterpolation_handlesReasonsAndDiscontinuity() {
+        assertEquals(
+            "NX 占用",
+            C50cProtocol.describeControlGate(
+                connected = true,
+                connecting = false,
+                paused = true,
+                claimed = false,
+                ready = false,
+                hasTelemetry = true,
+                feedbackFresh = true,
+                ownerFresh = true,
+                owner = C50cProtocol.OWNER_NX,
+                statusByte = 0x21
+            )
+        )
+        assertEquals(
+            "电机未使能",
+            C50cProtocol.describeControlGate(
+                connected = true,
+                connecting = false,
+                paused = false,
+                claimed = true,
+                ready = true,
+                hasTelemetry = true,
+                feedbackFresh = true,
+                ownerFresh = true,
+                owner = C50cProtocol.OWNER_BLE,
+                statusByte = 0x01
+            )
+        )
+        assertEquals(
+            "等待确认",
+            C50cProtocol.describeControlGate(
+                connected = true,
+                connecting = false,
+                paused = false,
+                claimed = true,
+                ready = false,
+                hasTelemetry = true,
+                feedbackFresh = true,
+                ownerFresh = true,
+                owner = C50cProtocol.OWNER_NONE,
+                statusByte = 0x28
+            )
+        )
+        assertEquals("+5.7°", C50cProtocol.formatDamiaoAngleDeg(true, true, true, 0.10f))
+        assertEquals("已过期", C50cProtocol.formatDamiaoAngleDeg(true, false, true, 0.10f))
+
+        // Small step interpolates smoothly; large discontinuity (>0.8 rad) snaps without full-turn spin
+        val smooth = C50cProtocol.stepInterpolatedAngleRad(0.10f, 0.15f, alpha = 0.5f)
+        assertEquals(0.125f, smooth, 1e-4f)
+        val snapped = C50cProtocol.stepInterpolatedAngleRad(-1.4f, 1.4f, alpha = 0.3f)
+        assertEquals(1.4f, snapped, 1e-4f)
     }
 
     @Test
