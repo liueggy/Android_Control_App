@@ -51,10 +51,10 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build Debug APK
+      - name: Run Unit Tests and Build Debug APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug -PbuildNumber=${{ github.run_number }} --stacktrace
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug -PbuildNumber=${{ github.run_number }} --stacktrace
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4

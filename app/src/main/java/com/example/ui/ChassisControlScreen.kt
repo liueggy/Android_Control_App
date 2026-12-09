@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,10 +47,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.BleScannerBottomSheet
-import com.example.ui.components.ChassisTopAppBar
-import com.example.ui.components.ConnectionCard
+import com.example.ui.components.ChassisStickyHeader
 import com.example.ui.components.ControlDeckCard
-import com.example.ui.components.StatusOverviewCard
+import com.example.ui.components.Robot3dPreviewCard
 import com.example.ui.components.TelemetryCard
 import com.example.viewmodel.ChassisViewModel
 
@@ -62,17 +62,31 @@ fun ChassisControlScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Stop motion immediately when app leaves foreground
+    // Hardware keyboard support (WASD / Arrow keys / Spacebar)
+    val pressedKeys = remember { mutableStateMapOf<Key, Pair<Float, Float>>() }
+
+    LaunchedEffect(state.canDrive) {
+        if (!state.canDrive) {
+            pressedKeys.clear()
+        }
+    }
+
+    // Stop motion immediately and clear held keys when app leaves foreground or screen disposes
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    pressedKeys.clear()
+                    viewModel.onAppBackgrounded()
+                }
                 Lifecycle.Event.ON_RESUME -> viewModel.onAppForegrounded()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            pressedKeys.clear()
+            viewModel.onAppBackgrounded()
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
@@ -87,7 +101,7 @@ fun ChassisControlScreen(
         if (scanAll != null && viewModel.isBluetoothEnabled()) {
             viewModel.openBleScanner(scanAll)
         } else if (scanAll != null) {
-            viewModel.setInfo("蓝牙未开启，无法扫描设备", isError = true)
+            viewModel.setInfo("蓝牙未开启", isError = true)
         }
     }
 
@@ -105,18 +119,18 @@ fun ChassisControlScreen(
                     enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
                 } catch (_: Exception) {
                     pendingBleScanAll = null
-                    viewModel.setInfo("请在系统设置中开启蓝牙", isError = true)
+                    viewModel.setInfo("请在设置中开启蓝牙", isError = true)
                 }
             }
         } else {
             pendingBleScanAll = null
-            viewModel.setInfo("需要蓝牙权限才能搜索并连接底盘", isError = true)
+            viewModel.setInfo("缺少蓝牙权限", isError = true)
         }
     }
 
     fun requestBleScanWithPermissions(scanAll: Boolean) {
         if (!viewModel.isBluetoothSupported()) {
-            viewModel.setInfo("此设备不支持蓝牙", isError = true)
+            viewModel.setInfo("设备不支持蓝牙", isError = true)
             return
         }
         val requiredPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -141,15 +155,13 @@ fun ChassisControlScreen(
                 enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
             } catch (_: Exception) {
                 pendingBleScanAll = null
-                viewModel.setInfo("请先开启手机蓝牙", isError = true)
+                viewModel.setInfo("请先开启蓝牙", isError = true)
             }
             return
         }
         viewModel.openBleScanner(scanAll)
     }
 
-    // Hardware keyboard support (WASD / Arrow keys / Spacebar)
-    val pressedKeys = remember { mutableStateMapOf<Key, Pair<Float, Float>>() }
     fun dispatchKeyboardVector() {
         var x = 0f
         var y = 0f
@@ -199,8 +211,17 @@ fun ChassisControlScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            ChassisTopAppBar(
+            ChassisStickyHeader(
                 state = state,
+                onConnectBle = { requestBleScanWithPermissions(scanAll = false) },
+                onScanAllBle = { requestBleScanWithPermissions(scanAll = true) },
+                onDisconnect = viewModel::disconnect,
+                onClaimControl = viewModel::rearm,
+                onReleaseControl = viewModel::releaseControl,
+                onEmergencyStop = {
+                    pressedKeys.clear()
+                    viewModel.stopHeld()
+                },
                 onOpenUpdate = viewModel::openUpdateDialog
             )
         }
@@ -216,30 +237,31 @@ fun ChassisControlScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1.05f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        ConnectionCard(
-                            state = state,
-                            onConnectBle = { requestBleScanWithPermissions(scanAll = false) },
-                            onScanAllBle = { requestBleScanWithPermissions(scanAll = true) },
-                            onDisconnect = viewModel::disconnect
-                        )
-                        StatusOverviewCard(state = state)
-                        TelemetryCard(state = state)
-                    }
-
                     Column(
                         modifier = Modifier
                             .weight(0.95f)
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Robot3dPreviewCard(
+                            state = state,
+                            onToggleVisible = viewModel::setShow3dPreview,
+                            viewportHeight = 232.dp
+                        )
+                        TelemetryCard(
+                            state = state,
+                            onToggleReduceMotion = viewModel::setReduceMotion
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1.05f)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ControlDeckCard(
                             state = state,
@@ -250,10 +272,9 @@ fun ChassisControlScreen(
                             onLiftStop = viewModel::stopLift,
                             onDamiaoJog = viewModel::setDamiaoJog,
                             onStopHeld = viewModel::stopHeld,
+                            onMultiTouchConflict = viewModel::onMultiTouchConflict,
                             onMaxVChange = viewModel::updateMaxV,
-                            onMaxWChange = viewModel::updateMaxW,
-                            onReleaseControl = viewModel::releaseControl,
-                            onRearmControl = viewModel::rearm
+                            onMaxWChange = viewModel::updateMaxW
                         )
                     }
                 }
@@ -267,17 +288,14 @@ fun ChassisControlScreen(
                             .fillMaxWidth()
                             .widthIn(max = 560.dp)
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        ConnectionCard(
+                        Robot3dPreviewCard(
                             state = state,
-                            onConnectBle = { requestBleScanWithPermissions(scanAll = false) },
-                            onScanAllBle = { requestBleScanWithPermissions(scanAll = true) },
-                            onDisconnect = viewModel::disconnect
+                            onToggleVisible = viewModel::setShow3dPreview,
+                            viewportHeight = 196.dp
                         )
-
-                        StatusOverviewCard(state = state)
 
                         ControlDeckCard(
                             state = state,
@@ -288,13 +306,15 @@ fun ChassisControlScreen(
                             onLiftStop = viewModel::stopLift,
                             onDamiaoJog = viewModel::setDamiaoJog,
                             onStopHeld = viewModel::stopHeld,
+                            onMultiTouchConflict = viewModel::onMultiTouchConflict,
                             onMaxVChange = viewModel::updateMaxV,
-                            onMaxWChange = viewModel::updateMaxW,
-                            onReleaseControl = viewModel::releaseControl,
-                            onRearmControl = viewModel::rearm
+                            onMaxWChange = viewModel::updateMaxW
                         )
 
-                        TelemetryCard(state = state)
+                        TelemetryCard(
+                            state = state,
+                            onToggleReduceMotion = viewModel::setReduceMotion
+                        )
                     }
                 }
             }
@@ -325,7 +345,7 @@ fun ChassisControlScreen(
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                     context.startActivity(intent)
                 } catch (_: Exception) {
-                    viewModel.setInfo("无法打开浏览器，请手动访问 GitHub Releases", isError = true)
+                    viewModel.setInfo("无法打开浏览器", isError = true)
                 }
             },
             onDismiss = viewModel::dismissUpdateDialog
