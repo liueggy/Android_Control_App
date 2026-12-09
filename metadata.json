@@ -1,0 +1,6 @@
+{
+  "name": "底盘控制",
+  "description": "C50C 移动建图机器人原生 Material Design 3 底盘遥控应用，支持 BLE 蓝牙直连与 Jetson NX WebSocket 网关实时遥测与双模式操控。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
