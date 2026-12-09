@@ -649,6 +649,24 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
         publishUiState(forceNumbers = false)
     }
 
+    private var damiaoJog = 0
+
+    fun setDamiaoJog(direction: Int) {
+        if (direction == 0) {
+            stopHeld()
+            return
+        }
+        synchronized(stateLock) {
+            val now = nowMs()
+            if (direction !in -1..1 || !canDriveLocked(now) || !damiaoValid ||
+                damiaoLastRxAtMs == 0L ||
+                now - damiaoLastRxAtMs > C50cProtocol.DAMIAO_FRESH_MS) return
+            clearGestureLocked()
+            bleClient.clearPending()
+            damiaoJog = direction
+        }
+    }
+
     fun setLiftInput(direction: LiftDirection) {
         synchronized(stateLock) {
             if (direction == LiftDirection.NONE) {
@@ -734,6 +752,14 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
             }
             val now = nowMs()
             val driveAllowed = canDriveLocked(now)
+            if (damiaoJog != 0) {
+                if (driveAllowed && damiaoValid &&
+                    now - damiaoLastRxAtMs <= C50cProtocol.DAMIAO_FRESH_MS) {
+                    bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, jog = damiaoJog), connectionEpoch)
+                    return
+                }
+                clearGestureLocked()
+            }
             if (!driveAllowed) {
                 clearGestureLocked()
             }
@@ -774,6 +800,7 @@ class ChassisViewModel(application: Application) : AndroidViewModel(application)
         )
 
     private fun clearGestureLocked() {
+        damiaoJog = 0
         jx = 0f
         jy = 0f
         activeDpad = DpadDirection.NONE

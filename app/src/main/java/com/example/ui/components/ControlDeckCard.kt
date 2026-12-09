@@ -86,6 +86,7 @@ fun ControlDeckCard(
     onJoystickChange: (Float, Float) -> Unit,
     onLiftChange: (LiftDirection) -> Unit,
     onLiftStop: () -> Unit,
+    onDamiaoJog: (Int) -> Unit = {},
     onStopHeld: () -> Unit,
     onMaxVChange: (Int) -> Unit,
     onMaxWChange: (Int) -> Unit,
@@ -263,6 +264,22 @@ fun ControlDeckCard(
                 valid = state.damiaoValid,
                 statusText = state.damiaoStatusText
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LiftHoldButton(
+                    label = "反向点动", icon = Icons.Rounded.ArrowLeft,
+                    contentDesc = "按住反向点动约 2.9 度",
+                    enabled = state.canDrive && state.damiaoFresh && state.damiaoValid,
+                    active = false, onPress = { onDamiaoJog(-1) },
+                    onRelease = { onDamiaoJog(0) }, modifier = Modifier.weight(1f)
+                )
+                LiftHoldButton(
+                    label = "正向点动", icon = Icons.Rounded.ArrowRight,
+                    contentDesc = "按住正向点动约 2.9 度",
+                    enabled = state.canDrive && state.damiaoFresh && state.damiaoValid,
+                    active = false, onPress = { onDamiaoJog(1) },
+                    onRelease = { onDamiaoJog(0) }, modifier = Modifier.weight(1f)
+                )
+            }
 
             // Footer with Emergency Stop All button
             Row(

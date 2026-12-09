@@ -87,12 +87,18 @@ object C50cProtocol {
      * [5..6]=lift (big-endian s16: +400 up, -400 down, 0 stop),
      * [7..8]=wz (big-endian s16), [9]=XOR(bytes[0..8]), [10]=0x7d.
      */
-    fun buildBleFrame(vx: Int, wz: Int, lift: Int = 0, release: Boolean = false): ByteArray {
+    fun buildBleFrame(vx: Int, wz: Int, lift: Int = 0, release: Boolean = false, jog: Int = 0): ByteArray {
         val clampedVx = clampVelocity(vx)
         val clampedWz = clampAngular(wz)
         val b = ByteArray(11)
         b[0] = 0x7b.toByte()
-        b[1] = if (release) 0x10.toByte() else 0x00.toByte()
+        require(jog in -1..1 && (jog == 0 || (!release && vx == 0 && wz == 0 && lift == 0)))
+        b[1] = when {
+            release -> 0x10
+            jog < 0 -> 0x20
+            jog > 0 -> 0x21
+            else -> 0
+        }.toByte()
         b[3] = ((clampedVx shr 8) and 0xFF).toByte()
         b[4] = (clampedVx and 0xFF).toByte()
         b[5] = ((lift shr 8) and 0xFF).toByte()
