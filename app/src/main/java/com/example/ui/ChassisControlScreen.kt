@@ -4,6 +4,7 @@ import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,7 +44,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.protocol.ConnectionMode
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.BleScannerBottomSheet
 import com.example.ui.components.ChassisTopAppBar
 import com.example.ui.components.ConnectionCard
@@ -61,7 +62,7 @@ fun ChassisControlScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Stop motion and release NX control immediately when app leaves foreground
+    // Stop motion immediately when app leaves foreground
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -115,7 +116,7 @@ fun ChassisControlScreen(
 
     fun requestBleScanWithPermissions(scanAll: Boolean) {
         if (!viewModel.isBluetoothSupported()) {
-            viewModel.setInfo("此设备不支持蓝牙，可选择 NX", isError = true)
+            viewModel.setInfo("此设备不支持蓝牙", isError = true)
             return
         }
         val requiredPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -147,7 +148,7 @@ fun ChassisControlScreen(
         viewModel.openBleScanner(scanAll)
     }
 
-    // Hardware keyboard support (WASD / Arrow keys / Spacebar) matching web/index.html
+    // Hardware keyboard support (WASD / Arrow keys / Spacebar)
     val pressedKeys = remember { mutableStateMapOf<Key, Pair<Float, Float>>() }
     fun dispatchKeyboardVector() {
         var x = 0f
@@ -198,7 +199,10 @@ fun ChassisControlScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            ChassisTopAppBar(state = state)
+            ChassisTopAppBar(
+                state = state,
+                onOpenUpdate = viewModel::openUpdateDialog
+            )
         }
     ) { innerPadding ->
         BoxWithConstraints(
@@ -209,7 +213,6 @@ fun ChassisControlScreen(
             val isExpanded = maxWidth >= 720.dp
 
             if (isExpanded) {
-                // Canonical 2-pane landscape/tablet dashboard
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
@@ -224,17 +227,7 @@ fun ChassisControlScreen(
                     ) {
                         ConnectionCard(
                             state = state,
-                            onSelectMode = viewModel::selectMode,
-                            onNxAddressChange = viewModel::updateNxAddress,
-                            onNxTokenChange = viewModel::updateNxToken,
-                            onNxOriginChange = viewModel::updateNxOrigin,
-                            onConnectPrimary = {
-                                if (state.mode == ConnectionMode.BLE) {
-                                    requestBleScanWithPermissions(scanAll = false)
-                                } else {
-                                    viewModel.connectNx()
-                                }
-                            },
+                            onConnectBle = { requestBleScanWithPermissions(scanAll = false) },
                             onScanAllBle = { requestBleScanWithPermissions(scanAll = true) },
                             onDisconnect = viewModel::disconnect
                         )
@@ -253,6 +246,8 @@ fun ChassisControlScreen(
                             onToggleControlMode = viewModel::setUseJoystick,
                             onDpadChange = viewModel::setDpadInput,
                             onJoystickChange = viewModel::setJoystickInput,
+                            onLiftChange = viewModel::setLiftInput,
+                            onLiftStop = viewModel::stopLift,
                             onStopHeld = viewModel::stopHeld,
                             onMaxVChange = viewModel::updateMaxV,
                             onMaxWChange = viewModel::updateMaxW,
@@ -262,7 +257,6 @@ fun ChassisControlScreen(
                     }
                 }
             } else {
-                // Compact portrait mobile-first flow
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.TopCenter
@@ -277,17 +271,7 @@ fun ChassisControlScreen(
                     ) {
                         ConnectionCard(
                             state = state,
-                            onSelectMode = viewModel::selectMode,
-                            onNxAddressChange = viewModel::updateNxAddress,
-                            onNxTokenChange = viewModel::updateNxToken,
-                            onNxOriginChange = viewModel::updateNxOrigin,
-                            onConnectPrimary = {
-                                if (state.mode == ConnectionMode.BLE) {
-                                    requestBleScanWithPermissions(scanAll = false)
-                                } else {
-                                    viewModel.connectNx()
-                                }
-                            },
+                            onConnectBle = { requestBleScanWithPermissions(scanAll = false) },
                             onScanAllBle = { requestBleScanWithPermissions(scanAll = true) },
                             onDisconnect = viewModel::disconnect
                         )
@@ -299,6 +283,8 @@ fun ChassisControlScreen(
                             onToggleControlMode = viewModel::setUseJoystick,
                             onDpadChange = viewModel::setDpadInput,
                             onJoystickChange = viewModel::setJoystickInput,
+                            onLiftChange = viewModel::setLiftInput,
+                            onLiftStop = viewModel::stopLift,
                             onStopHeld = viewModel::stopHeld,
                             onMaxVChange = viewModel::updateMaxV,
                             onMaxWChange = viewModel::updateMaxW,
@@ -323,6 +309,24 @@ fun ChassisControlScreen(
             onRescan = viewModel::rescanBle,
             onSelectDevice = viewModel::connectBleDevice,
             onDismiss = viewModel::closeBleScanner
+        )
+    }
+
+    if (state.showUpdateDialog) {
+        AppUpdateDialog(
+            currentVersionName = state.currentVersionName,
+            updateState = state.updateCheckState,
+            fallbackReleasesUrl = viewModel.fallbackReleasesUrl,
+            onCheckAgain = { viewModel.checkForUpdates(openDialog = true) },
+            onOpenReleaseUrl = { url ->
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    context.startActivity(intent)
+                } catch (_: Exception) {
+                    viewModel.setInfo("无法打开浏览器，请手动访问 GitHub Releases", isError = true)
+                }
+            },
+            onDismiss = viewModel::dismissUpdateDialog
         )
     }
 }

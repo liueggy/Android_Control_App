@@ -54,7 +54,7 @@ jobs:
       - name: Build Debug APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --stacktrace
+          ./gradlew :app:assembleDebug -PbuildNumber=${{ github.run_number }} --stacktrace
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
@@ -68,7 +68,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0-build-${{ github.run_number }}"
+          TAG="v1.0.${{ github.run_number }}"
           APK_NAME="chassis-control-debug.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
           gh release create "$TAG" "$APK_NAME" \

@@ -16,8 +16,9 @@ android {
     applicationId = "com.aistudio.chassiscontrol.krmvqx"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val ciBuildNumber = (project.findProperty("buildNumber") as? String)?.toIntOrNull()
+    versionCode = ciBuildNumber ?: 1
+    versionName = if (ciBuildNumber != null) "1.0.$ciBuildNumber" else "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -123,7 +124,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  implementation(libs.okhttp)
+  // implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

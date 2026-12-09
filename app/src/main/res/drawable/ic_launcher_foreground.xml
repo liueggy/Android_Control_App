@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_chassis_control_fg_1796784725976"
+        android:drawable="@drawable/ic_chassis_minimal_fg_1796791921373"
         android:gravity="center" />
 </layer-list>

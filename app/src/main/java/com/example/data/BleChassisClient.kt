@@ -101,7 +101,7 @@ class BleChassisClient(
         stopScan()
         val adapter = bluetoothAdapter
         if (adapter == null) {
-            listener?.onScanError("此设备不支持蓝牙，可选择 NX")
+            listener?.onScanError("此设备不支持蓝牙")
             return
         }
         if (!adapter.isEnabled) {
@@ -304,7 +304,7 @@ class BleChassisClient(
                     writeChar = writer
                     notifyChar = notifier
                     listener?.onBleConnected(epoch, deviceLabel)
-                    enqueueWrite(C50cProtocol.buildBleFrame(0, 0, false), epoch)
+                    enqueueWrite(C50cProtocol.buildBleFrame(0, 0, 0, false), epoch)
                 }
             }
 
@@ -385,8 +385,8 @@ class BleChassisClient(
     suspend fun sendReleaseSequence(epoch: Long) {
         clearPending()
         if (writeChar == null || activeGatt == null || epoch != activeEpoch) return
-        writeSingleFrame(C50cProtocol.buildBleFrame(0, 0, false), epoch)
-        writeSingleFrame(C50cProtocol.buildBleFrame(0, 0, true), epoch)
+        writeSingleFrame(C50cProtocol.buildBleFrame(0, 0, 0, false), epoch)
+        writeSingleFrame(C50cProtocol.buildBleFrame(0, 0, 0, true), epoch)
     }
 
     fun clearPending() {

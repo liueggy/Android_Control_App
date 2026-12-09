@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -28,19 +27,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LinkOff
-import androidx.compose.material.icons.rounded.Router
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,20 +47,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -73,15 +60,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.protocol.C50cProtocol
-import com.example.protocol.ConnectionMode
 import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.viewmodel.ChassisUiState
 
@@ -89,6 +70,7 @@ import com.example.viewmodel.ChassisUiState
 @Composable
 fun ChassisTopAppBar(
     state: ChassisUiState,
+    onOpenUpdate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalSemanticStatusColors.current
@@ -121,13 +103,36 @@ fun ChassisTopAppBar(
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    text = if (state.mode == ConnectionMode.BLE) "C50C · BLE 直连" else "C50C · Jetson NX 网关",
+                    text = "C50C · BLE 蓝牙直连 · v${state.currentVersionName}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
         actions = {
+            IconButton(
+                onClick = onOpenUpdate,
+                modifier = Modifier.testTag("check_update_button")
+            ) {
+                BadgedBox(
+                    badge = {
+                        if (state.hasAvailableUpdate) {
+                            Badge(containerColor = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = stringResource(R.string.cd_check_update),
+                        tint = if (state.hasAvailableUpdate) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+
             Surface(
                 shape = CircleShape,
                 color = if (state.connected) {
@@ -144,7 +149,7 @@ fun ChassisTopAppBar(
                     }
                 ),
                 modifier = Modifier
-                    .padding(end = 16.dp)
+                    .padding(end = 14.dp)
                     .testTag("connection_status_pill")
             ) {
                 Row(
@@ -178,22 +183,14 @@ fun ChassisTopAppBar(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectionCard(
     state: ChassisUiState,
-    onSelectMode: (ConnectionMode) -> Unit,
-    onNxAddressChange: (String) -> Unit,
-    onNxTokenChange: (String) -> Unit,
-    onNxOriginChange: (String) -> Unit,
-    onConnectPrimary: () -> Unit,
+    onConnectBle: () -> Unit,
     onScanAllBle: () -> Unit,
     onDisconnect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showToken by rememberSaveable { mutableStateOf(false) }
-    var showAdvancedOrigin by rememberSaveable { mutableStateOf(false) }
-
     ElevatedCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -212,45 +209,15 @@ fun ConnectionCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "连接",
+                    text = "蓝牙连接",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier.testTag("mode_segmented_row")
-                ) {
-                    SegmentedButton(
-                        selected = state.mode == ConnectionMode.BLE,
-                        onClick = { onSelectMode(ConnectionMode.BLE) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Bluetooth,
-                                contentDescription = stringResource(R.string.cd_ble_mode),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        modifier = Modifier.testTag("mode_ble_button")
-                    ) {
-                        Text("蓝牙", style = MaterialTheme.typography.labelMedium)
-                    }
-                    SegmentedButton(
-                        selected = state.mode == ConnectionMode.NX,
-                        onClick = { onSelectMode(ConnectionMode.NX) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Router,
-                                contentDescription = stringResource(R.string.cd_nx_mode),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        modifier = Modifier.testTag("mode_nx_button")
-                    ) {
-                        Text("Jetson NX", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
+                Text(
+                    text = "FFE0 / JDY",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             AnimatedContent(
@@ -279,11 +246,7 @@ fun ConnectionCard(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = if (state.mode == ConnectionMode.BLE) {
-                                            Icons.Rounded.Bluetooth
-                                        } else {
-                                            Icons.Rounded.Router
-                                        },
+                                        imageVector = Icons.Rounded.Bluetooth,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.size(18.dp)
@@ -292,15 +255,13 @@ fun ConnectionCard(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = state.connectedDeviceLabel.ifBlank {
-                                        if (state.mode == ConnectionMode.BLE) "蓝牙底盘" else state.nxAddress
-                                    },
+                                    text = state.connectedDeviceLabel.ifBlank { "蓝牙底盘" },
                                     style = MaterialTheme.typography.titleSmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (state.mode == ConnectionMode.BLE) "BLE GATT 已建立" else "WebSocket 实时链路",
+                                    text = "BLE GATT 已建立",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -324,185 +285,65 @@ fun ConnectionCard(
                         }
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        AnimatedVisibility(visible = state.mode == ConnectionMode.NX) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedTextField(
-                                        value = state.nxAddress,
-                                        onValueChange = onNxAddressChange,
-                                        label = { Text("设备地址") },
-                                        placeholder = { Text(C50cProtocol.DEFAULT_NX_ADDRESS) },
-                                        singleLine = true,
-                                        enabled = !state.connecting,
-                                        keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.Uri,
-                                            imeAction = ImeAction.Next
-                                        ),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .weight(1.35f)
-                                            .testTag("nx_address_input")
-                                    )
-                                    OutlinedTextField(
-                                        value = state.nxToken,
-                                        onValueChange = onNxTokenChange,
-                                        label = { Text("连接口令") },
-                                        placeholder = { Text("口令") },
-                                        singleLine = true,
-                                        enabled = !state.connecting,
-                                        visualTransformation = if (showToken) {
-                                            VisualTransformation.None
-                                        } else {
-                                            PasswordVisualTransformation()
-                                        },
-                                        trailingIcon = {
-                                            IconButton(
-                                                onClick = { showToken = !showToken },
-                                                modifier = Modifier.testTag("toggle_token_visibility")
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (showToken) {
-                                                        Icons.Rounded.VisibilityOff
-                                                    } else {
-                                                        Icons.Rounded.Visibility
-                                                    },
-                                                    contentDescription = stringResource(R.string.cd_toggle_password),
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        },
-                                        keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.Password,
-                                            imeAction = ImeAction.Done
-                                        ),
-                                        keyboardActions = KeyboardActions(
-                                            onDone = { onConnectPrimary() }
-                                        ),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("nx_token_input")
-                                    )
-                                }
-
-                                val derivedHint = C50cProtocol.normalizeSocketAddress(state.nxAddress)
-                                    .getOrNull()?.derivedOrigin ?: "http://${C50cProtocol.DEFAULT_NX_ADDRESS}"
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
-                                ) {
-                                    TextButton(
-                                        onClick = { showAdvancedOrigin = !showAdvancedOrigin },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        modifier = Modifier.testTag("toggle_advanced_origin")
-                                    ) {
-                                        Text(
-                                            text = if (showAdvancedOrigin) "收起高级 Origin" else "高级 Origin 设置",
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                        Icon(
-                                            imageVector = if (showAdvancedOrigin) {
-                                                Icons.Rounded.ExpandLess
-                                            } else {
-                                                Icons.Rounded.ExpandMore
-                                            },
-                                            contentDescription = stringResource(R.string.cd_toggle_advanced),
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-
-                                AnimatedVisibility(visible = showAdvancedOrigin) {
-                                    OutlinedTextField(
-                                        value = state.nxOrigin,
-                                        onValueChange = onNxOriginChange,
-                                        label = { Text("自定义 Origin（留空自动匹配）") },
-                                        placeholder = { Text(derivedHint) },
-                                        supportingText = {
-                                            Text("默认自动发送 $derivedHint 以匹配网关白名单")
-                                        },
-                                        singleLine = true,
-                                        enabled = !state.connecting,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("nx_origin_input")
-                                    )
-                                }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onConnectBle,
+                            enabled = !state.connecting,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("connect_button"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            if (state.connecting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("连接中")
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bluetooth,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("连接蓝牙")
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        FilledTonalButton(
+                            onClick = onScanAllBle,
+                            enabled = !state.connecting,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("scan_all_ble_button"),
+                            shape = RoundedCornerShape(14.dp)
                         ) {
-                            Button(
-                                onClick = onConnectPrimary,
-                                enabled = !state.connecting,
+                            Icon(
+                                imageVector = Icons.Rounded.BluetoothSearching,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("查找设备")
+                        }
+
+                        if (state.connecting) {
+                            OutlinedButton(
+                                onClick = onDisconnect,
                                 modifier = Modifier
-                                    .weight(1f)
                                     .height(48.dp)
-                                    .testTag("connect_button"),
+                                    .testTag("cancel_connect_button"),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
-                                if (state.connecting) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("连接中")
-                                } else {
-                                    Icon(
-                                        imageVector = if (state.mode == ConnectionMode.BLE) {
-                                            Icons.Rounded.Bluetooth
-                                        } else {
-                                            Icons.Rounded.Router
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (state.mode == ConnectionMode.BLE) "连接蓝牙" else "连接 NX")
-                                }
-                            }
-
-                            if (state.mode == ConnectionMode.BLE) {
-                                FilledTonalButton(
-                                    onClick = onScanAllBle,
-                                    enabled = !state.connecting,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("scan_all_ble_button"),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.BluetoothSearching,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("查找设备")
-                                }
-                            }
-
-                            if (state.connecting) {
-                                OutlinedButton(
-                                    onClick = onDisconnect,
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("cancel_connect_button"),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) {
-                                    Text("取消")
-                                }
+                                Text("取消")
                             }
                         }
                     }

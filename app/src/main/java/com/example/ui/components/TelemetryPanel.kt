@@ -76,12 +76,12 @@ fun TelemetryCard(
         label = "cmd_w_bar"
     )
     val animatedLeft by animateFloatAsState(
-        targetValue = if (state.feedbackFresh) (state.leftWheelMms / 300f).coerceIn(-1f, 1f) else 0f,
+        targetValue = if (state.feedbackFresh) (state.leftWheelMms / C50cProtocol.MAX_V.toFloat()).coerceIn(-1f, 1f) else 0f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "left_wheel_bar"
     )
     val animatedRight by animateFloatAsState(
-        targetValue = if (state.feedbackFresh) (state.rightWheelMms / 300f).coerceIn(-1f, 1f) else 0f,
+        targetValue = if (state.feedbackFresh) (state.rightWheelMms / C50cProtocol.MAX_V.toFloat()).coerceIn(-1f, 1f) else 0f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "right_wheel_bar"
     )
@@ -108,7 +108,7 @@ fun TelemetryCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "参数",
+                        text = "运行反馈",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(

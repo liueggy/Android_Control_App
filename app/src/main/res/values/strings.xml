@@ -1,17 +1,17 @@
 <resources>
     <string name="app_name">底盘控制</string>
     <string name="cd_status_indicator">连接状态指示</string>
-    <string name="cd_ble_mode">蓝牙连接模式</string>
-    <string name="cd_nx_mode">Jetson NX 连接模式</string>
     <string name="cd_dpad_forward">前进</string>
     <string name="cd_dpad_backward">后退</string>
     <string name="cd_dpad_left">左转</string>
     <string name="cd_dpad_right">右转</string>
     <string name="cd_dpad_stop">紧急停止</string>
     <string name="cd_joystick">虚拟方向摇杆</string>
-    <string name="cd_toggle_password">切换显示口令</string>
-    <string name="cd_toggle_advanced">高级网络设置</string>
+    <string name="cd_lift_up">平台上升</string>
+    <string name="cd_lift_down">平台下降</string>
+    <string name="cd_lift_stop">平台刹停</string>
     <string name="cd_toggle_imu">展开或收起 IMU 传感器数据</string>
     <string name="cd_rescan_ble">重新扫描蓝牙设备</string>
     <string name="cd_close_sheet">关闭设备列表</string>
+    <string name="cd_check_update">检查应用更新</string>
 </resources>
