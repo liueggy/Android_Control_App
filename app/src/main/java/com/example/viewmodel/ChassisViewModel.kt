@@ -113,6 +113,9 @@ data class ChassisUiState(
     val damiaoReplyCount: Int = 0,
     val damiaoStatusText: String = "等待蓝牙回传",
     val activeDamiaoJog: Int = 0,
+    val damiaoContinuousDirection: Int = 0,
+    val damiaoSpeed: Int = 500,
+    val damiaoSpeedAvailable: Boolean = false,
     val canJogDamiao: Boolean = false,
     val damiaoMode: DamiaoControlMode = DamiaoControlMode.STEP,
     val damiaoAutoState: DamiaoAutoState = DamiaoAutoState.IDLE,
@@ -129,6 +132,7 @@ data class ChassisUiState(
     val maxW: Int = C50cProtocol.DEFAULT_MAX_W,
     val activeDpad: DpadDirection = DpadDirection.NONE,
     val activeLift: LiftDirection = LiftDirection.NONE,
+    val liftEstimatedFraction: Float? = null,
     val joyX: Float = 0f,
     val joyY: Float = 0f,
     // BLE scanner sheet state
@@ -222,7 +226,35 @@ class ChassisViewModel internal constructor(
     private var jy: Float = 0f
     private var activeDpad: DpadDirection = DpadDirection.NONE
     private var liftCmd: Int = C50cProtocol.LIFT_STOP_CMD
+    private var liftEstimatedAtStart: Float? = null
+    private var liftEstimateStartedAt = 0L
     private var activeLift: LiftDirection = LiftDirection.NONE
+        set(direction) {
+            if (field == direction) return
+            val now = nowMs()
+            liftEstimatedAtStart = estimateLiftLocked(now)
+            liftEstimateStartedAt = now
+            field = direction
+        }
+
+    private fun estimateLiftLocked(now: Long): Float? {
+        val start = liftEstimatedAtStart ?: return null
+        val elapsed = (now - liftEstimateStartedAt).coerceAtLeast(0L)
+        val delta = when (activeLift) {
+            LiftDirection.UP -> elapsed / 9600f
+            LiftDirection.DOWN -> -elapsed / 9000f
+            LiftDirection.NONE -> 0f
+        }
+        return (start + delta).coerceIn(0f, 1f)
+    }
+
+    fun markLiftAtBottom() {
+        synchronized(stateLock) {
+            if (!canDriveLocked(nowMs()) || isLiftingLocked()) return
+            liftEstimatedAtStart = 0f
+        }
+        publishUiState(forceNumbers = true)
+    }
 
     private var maxV: Int = C50cProtocol.DEFAULT_MAX_V
     private var maxW: Int = C50cProtocol.DEFAULT_MAX_W
@@ -597,6 +629,13 @@ class ChassisViewModel internal constructor(
         }
     }
 
+    fun updateDamiaoSpeed(speed: Int) {
+        synchronized(stateLock) {
+            if (!firmwareV13 || isJoggingLocked()) return
+            _uiState.update { it.copy(damiaoSpeed = speed.coerceIn(250, 750)) }
+        }
+    }
+
     fun updateDamiaoTargetInputDeg(deg: Float) {
         val clamped = deg.coerceIn(-165f, 165f)
         _uiState.update { it.copy(damiaoTargetInputDeg = clamped) }
@@ -942,7 +981,7 @@ class ChassisViewModel internal constructor(
         publishUiState(forceNumbers = false)
     }
 
-    /** Mode 1: Single-step momentary jog (±2.9 deg per hold). */
+    /** Mode 1: Single-step momentary jog (±5 deg per hold). */
     fun setDamiaoJog(direction: Int) {
         if (direction == 0) {
             val wasStep = synchronized(stateLock) {
@@ -1374,7 +1413,7 @@ class ChassisViewModel internal constructor(
             return when (damiaoAutoState) {
                 DamiaoAutoState.HOMING, DamiaoAutoState.MOVING_TO_TARGET, DamiaoAutoState.SWEEPING ->
                     C50cProtocol.buildGimbalPositionFrame(goalAngleRad)
-                DamiaoAutoState.CONTINUOUS_CRUISE -> C50cProtocol.buildGimbalVelocityFrame(direction)
+                DamiaoAutoState.CONTINUOUS_CRUISE -> C50cProtocol.buildGimbalVelocityFrame(direction, _uiState.value.damiaoSpeed)
                 else -> C50cProtocol.buildBleFrame(0, 0, jog = direction)
             }
         }
@@ -1492,6 +1531,7 @@ class ChassisViewModel internal constructor(
     }
 
     private fun resetFeedbackLocked() {
+        liftEstimatedAtStart = null
         firmwareV13 = false
         takeoverRequestedAt = null
         owner = 0
@@ -1527,6 +1567,7 @@ class ChassisViewModel internal constructor(
             val fbFresh = feedbackFreshLocked(now)
             val ownFresh = ownerFreshLocked(now)
             val driveOk = canDriveLocked(now)
+            if (!driveOk) liftEstimatedAtStart = null
             val dmFresh = damiaoFreshLocked(now)
             val dmValidNow = dmFresh && damiaoValid && damiaoAngleRad.isFinite()
 
@@ -1603,7 +1644,7 @@ class ChassisViewModel internal constructor(
 
             val dmTaskText = when (damiaoAutoState) {
                 DamiaoAutoState.IDLE -> null
-                DamiaoAutoState.HOLDING_STEP -> if (damiaoJog < 0) "点动 -2.9°" else "点动 +2.9°"
+                DamiaoAutoState.HOLDING_STEP -> if (damiaoJog < 0) "点动 -5°" else "点动 +5°"
                 DamiaoAutoState.CONTINUOUS_CRUISE -> if (pulseDir < 0) "连续左旋" else "连续右旋"
                 DamiaoAutoState.HOMING -> "归零中 → 0.0°"
                 DamiaoAutoState.MOVING_TO_TARGET -> String.format(
@@ -1682,6 +1723,8 @@ class ChassisViewModel internal constructor(
                 damiaoReplyCount = damiaoReplyCount,
                 damiaoStatusText = dmStatusText,
                 activeDamiaoJog = damiaoJog,
+                damiaoSpeedAvailable = connected && firmwareV13 && dmValidNow,
+                damiaoContinuousDirection = if (damiaoAutoState == DamiaoAutoState.CONTINUOUS_CRUISE) pulseDir else 0,
                 canJogDamiao = canJog,
                 damiaoAutoState = damiaoAutoState,
                 damiaoActiveGoalRad = activeGoal,
@@ -1690,6 +1733,7 @@ class ChassisViewModel internal constructor(
                 maxW = maxW,
                 activeDpad = activeDpad,
                 activeLift = activeLift,
+                liftEstimatedFraction = estimateLiftLocked(now),
                 joyX = jx,
                 joyY = jy
             )

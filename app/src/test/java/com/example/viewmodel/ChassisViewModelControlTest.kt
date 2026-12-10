@@ -369,7 +369,7 @@ class ChassisViewModelControlTest {
 
         // Spreading fingers (zoomFactor = 2.0f) halves distance -> 2.0x magnification
         val zoomedIn = computeZoomedCameraDistanceMm(DEFAULT_CAMERA_DISTANCE_MM, 2.0f)
-        assertEquals(820f, zoomedIn, 1e-3f)
+        assertEquals(DEFAULT_CAMERA_DISTANCE_MM / 2f, zoomedIn, 1e-3f)
         assertEquals(2.0f, computeCameraZoomMultiplier(zoomedIn), 1e-3f)
 
         // Extreme pinch-in clamps cleanly at MIN_CAMERA_DISTANCE_MM (620 mm)

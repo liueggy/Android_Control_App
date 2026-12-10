@@ -75,8 +75,8 @@ object C50cProtocol {
     const val STATUS_BIT_SYSTEM_FAULT = 0x80 // 128
     const val STATUS_FAULT_MASK = 0xCE
 
-    const val DAMIAO_JOG_STEP_RAD = 0.05f
-    const val DAMIAO_JOG_STEP_DEG = 2.9f
+    const val DAMIAO_JOG_STEP_RAD = 0.08726646f
+    const val DAMIAO_JOG_STEP_DEG = 5f
     const val DAMIAO_MAX_SPEED_RAD_S = 0.2f
     const val DAMIAO_PULSE_HOLD_MS = 350L
     const val DAMIAO_PULSE_GAP_MS = 160L
@@ -122,8 +122,8 @@ object C50cProtocol {
     fun buildGimbalPositionFrame(angleRad: Float): ByteArray =
         buildV13Frame(0x22, 50, (angleRad.coerceIn(-2.95f, 2.95f) * 1000f).roundToInt())
 
-    fun buildGimbalVelocityFrame(direction: Int): ByteArray =
-        buildV13Frame(0x23, 0, direction.coerceIn(-1, 1) * 500)
+    fun buildGimbalVelocityFrame(direction: Int, speed: Int = 500): ByteArray =
+        buildV13Frame(0x23, 0, direction.coerceIn(-1, 1) * speed.coerceIn(0, 1200))
 
     fun buildBleFrame(vx: Int, wz: Int, lift: Int = 0, release: Boolean = false, jog: Int = 0): ByteArray {
         val clampedVx = clampVelocity(vx)

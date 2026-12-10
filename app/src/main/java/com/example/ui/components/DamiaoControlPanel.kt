@@ -37,6 +37,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -73,6 +74,7 @@ fun DamiaoControlPanel(
     onSelectMode: (DamiaoControlMode) -> Unit,
     onStepJog: (Int) -> Unit,
     onContinuousHold: (Int) -> Unit,
+    onSpeedChange: (Int) -> Unit,
     onHomeZero: () -> Unit,
     onTargetDegChange: (Float) -> Unit,
     onStartGotoTarget: () -> Unit,
@@ -302,9 +304,9 @@ fun DamiaoControlPanel(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             HoldActionButton(
-                                label = if (negActive) "已发送 -2.9°" else "反向 -2.9°",
+                                label = if (negActive) "已发送 -5°" else "反向 -5°",
                                 icon = Icons.Rounded.RotateLeft,
-                                contentDesc = "按住反向单步点动 2.9 度",
+                                contentDesc = "按住反向单步点动 5 度",
                                 enabled = state.canJogDamiao || negActive,
                                 active = negActive,
                                 onPress = { onStepJog(-1) },
@@ -316,9 +318,9 @@ fun DamiaoControlPanel(
                                     .testTag("damiao_jog_neg_button")
                             )
                             HoldActionButton(
-                                label = if (posActive) "已发送 +2.9°" else "正向 +2.9°",
+                                label = if (posActive) "已发送 +5°" else "正向 +5°",
                                 icon = Icons.Rounded.RotateRight,
-                                contentDesc = "按住正向单步点动 2.9 度",
+                                contentDesc = "按住正向单步点动 5 度",
                                 enabled = state.canJogDamiao || posActive,
                                 active = posActive,
                                 onPress = { onStepJog(1) },
@@ -331,7 +333,7 @@ fun DamiaoControlPanel(
                             )
                         }
                         Text(
-                            text = "单步精调：每次按下前进 2.9°，松开可再次步进",
+                            text = "单步精调：每次按下前进 5°，松开可再次步进",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -341,10 +343,29 @@ fun DamiaoControlPanel(
                 DamiaoControlMode.CONTINUOUS -> {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         val negCruise = state.damiaoAutoState == DamiaoAutoState.CONTINUOUS_CRUISE &&
-                            state.activeDamiaoJog < 0
+                            state.damiaoContinuousDirection < 0
                         val posCruise = state.damiaoAutoState == DamiaoAutoState.CONTINUOUS_CRUISE &&
-                            state.activeDamiaoJog > 0
+                            state.damiaoContinuousDirection > 0
 
+                        Text(
+                            text = "连转速度上限（rad/s）",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for ((speed, label) in listOf(250 to "低 · 0.25", 500 to "中 · 0.5", 750 to "高 · 0.75")) {
+                                FilterChip(
+                                    selected = state.damiaoSpeed == speed,
+                                    onClick = { onSpeedChange(speed) },
+                                    enabled = state.damiaoSpeedAvailable &&
+                                        state.damiaoAutoState == DamiaoAutoState.IDLE,
+                                    label = { Text(label, maxLines = 1) }
+                                )
+                            }
+                        }
+                        if (!state.damiaoSpeedAvailable) {
+                            Text("调速需要 v1.3 固件及有效云台反馈",
+                                style = MaterialTheme.typography.labelSmall)
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -379,7 +400,7 @@ fun DamiaoControlPanel(
                             )
                         }
                         Text(
-                            text = "按住连续步进巡航 · 松手或达 ±166° 自动停机",
+                            text = "按住连转 · 松手或达 ±166° 自动停机",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -60,7 +60,7 @@ fun DiagnosticsDeckPanel(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "步长 0.05 rad · 限速 0.2 rad/s",
+                        text = "步长 5° · 限速 0.2 rad/s",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

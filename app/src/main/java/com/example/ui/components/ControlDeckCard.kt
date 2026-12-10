@@ -109,9 +109,11 @@ fun ControlDeckCard(
     onJoystickChange: (Float, Float) -> Unit,
     onLiftChange: (LiftDirection) -> Unit,
     onLiftStop: () -> Unit,
+    onMarkLiftAtBottom: () -> Unit,
     onSelectDamiaoMode: (DamiaoControlMode) -> Unit,
     onDamiaoStepJog: (Int) -> Unit,
     onDamiaoContinuousHold: (Int) -> Unit,
+    onDamiaoSpeedChange: (Int) -> Unit,
     onDamiaoHomeZero: () -> Unit,
     onDamiaoTargetDegChange: (Float) -> Unit,
     onDamiaoStartGotoTarget: () -> Unit,
@@ -200,6 +202,7 @@ fun ControlDeckCard(
                                     onSelectMode = onSelectDamiaoMode,
                                     onStepJog = onDamiaoStepJog,
                                     onContinuousHold = onDamiaoContinuousHold,
+                                    onSpeedChange = onDamiaoSpeedChange,
                                     onHomeZero = onDamiaoHomeZero,
                                     onTargetDegChange = onDamiaoTargetDegChange,
                                     onStartGotoTarget = onDamiaoStartGotoTarget,
@@ -215,8 +218,10 @@ fun ControlDeckCard(
                                     enabled = state.canDrive && !isDriving && !isJogging,
                                     stopEnabled = state.canDrive,
                                     activeLift = state.activeLift,
+                                    liftEstimatedFraction = state.liftEstimatedFraction,
                                     onLiftChange = onLiftChange,
                                     onLiftStop = onLiftStop,
+                                    onMarkLiftAtBottom = onMarkLiftAtBottom,
                                     onMultiTouchConflict = onMultiTouchConflict
                                 )
                             }
@@ -512,8 +517,10 @@ private fun LiftDeckContent(
     enabled: Boolean,
     stopEnabled: Boolean,
     activeLift: LiftDirection,
+    liftEstimatedFraction: Float?,
     onLiftChange: (LiftDirection) -> Unit,
     onLiftStop: () -> Unit,
+    onMarkLiftAtBottom: () -> Unit,
     onMultiTouchConflict: () -> Unit
 ) {
     Column(
@@ -522,6 +529,27 @@ private fun LiftDeckContent(
             .testTag("lift_control_strip"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        Text(
+            text = liftEstimatedFraction?.let { "估算行程 ${(it * 100).toInt()}%" }
+                ?: "升降位置未校准",
+            style = MaterialTheme.typography.titleSmall
+        )
+        liftEstimatedFraction?.let {
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { it },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Text(
+            text = "全程上升约 9.6 秒，下降约 9 秒。平台实际到达最低点后可校准估算。",
+            style = MaterialTheme.typography.labelSmall
+        )
+        androidx.compose.material3.TextButton(
+            enabled = enabled && activeLift == LiftDirection.NONE,
+            onClick = onMarkLiftAtBottom
+        ) {
+            Text("确认已在最低点")
+        }
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,

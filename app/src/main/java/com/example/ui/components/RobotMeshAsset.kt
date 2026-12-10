@@ -19,6 +19,7 @@ internal object RobotPartIds {
     const val BASE_TRANSLUCENT = 7
     const val FLOOR_SHADOW = 9
     const val FLOOR_GUIDE = 10
+    const val FLOOR_GRID = 18
     const val LIFT_ARROW_UP = 11
     const val LIFT_ARROW_DOWN = 12
     const val GIMBAL_COMPASS_RING = 13
@@ -284,7 +285,25 @@ internal object RobotMeshAsset {
         addVerticalArrow(downBuilder, yOffset = 105f, upward = false, r = 0.96f, g = 0.62f, b = 0.12f)
         addVerticalArrow(downBuilder, yOffset = -105f, upward = false, r = 0.96f, g = 0.62f, b = 0.12f)
 
+        val gridBuilder = MeshBuilder()
+        val extent = 4600f
+        for (i in -23..23) {
+            val p = i * GROUND_GRID_SPACING_MM
+            val halfWidth = 2f
+            gridBuilder.addDoubleSidedQuad(
+                p - halfWidth, -extent, 0f, p + halfWidth, -extent, 0f,
+                p + halfWidth, extent, 0f, p - halfWidth, extent, 0f,
+                r = 0.25f, g = 0.43f, b = 0.50f, a = 0.32f
+            )
+            gridBuilder.addDoubleSidedQuad(
+                -extent, p - halfWidth, 0f, extent, p - halfWidth, 0f,
+                extent, p + halfWidth, 0f, -extent, p + halfWidth, 0f,
+                r = 0.25f, g = 0.43f, b = 0.50f, a = 0.32f
+            )
+        }
+
         return listOf(
+            gridBuilder.toChunk(RobotPartIds.FLOOR_GRID),
             shadowBuilder.toChunk(RobotPartIds.FLOOR_SHADOW),
             floorBuilder.toChunk(RobotPartIds.FLOOR_GUIDE),
             compassBuilder.toChunk(RobotPartIds.GIMBAL_COMPASS_RING),

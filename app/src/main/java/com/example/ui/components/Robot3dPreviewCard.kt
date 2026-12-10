@@ -81,7 +81,9 @@ import kotlin.math.sqrt
 
 private const val DEFAULT_AZIMUTH_DEG = 216f
 private const val DEFAULT_ELEVATION_DEG = 24f
-internal const val DEFAULT_CAMERA_DISTANCE_MM = 1640f
+internal const val DEFAULT_CAMERA_DISTANCE_MM = 2020f
+internal const val GROUND_GRID_SPACING_MM = 200f
+private const val WHEEL_TRACK_MM = 550f
 internal const val MIN_CAMERA_DISTANCE_MM = 620f
 internal const val MAX_CAMERA_DISTANCE_MM = 3200f
 
@@ -147,6 +149,7 @@ fun Robot3dPreviewCard(
             damiaoAngleRad = state.damiaoAngleRad,
             damiaoGoalRad = state.damiaoActiveGoalRad,
             liftDirection = state.activeLift,
+            liftEstimatedFraction = state.liftEstimatedFraction,
             reduceMotion = effectiveReduceMotion,
             bgR = studioBackdrop.red,
             bgG = studioBackdrop.green,
@@ -335,8 +338,8 @@ fun Robot3dPreviewCard(
                 !state.connected -> "三维预览"
                 isStale -> "反馈已过期"
                 state.damiaoTaskLabel != null -> state.damiaoTaskLabel
-                state.activeLift == LiftDirection.UP -> "升降指令 ↑（开环）"
-                state.activeLift == LiftDirection.DOWN -> "升降指令 ↓（开环）"
+                state.activeLift == LiftDirection.UP -> "升降 ↑ ${state.liftEstimatedFraction?.let { "估算 ${(it * 100).toInt()}%" } ?: "未校准"}"
+                state.activeLift == LiftDirection.DOWN -> "升降 ↓ ${state.liftEstimatedFraction?.let { "估算 ${(it * 100).toInt()}%" } ?: "未校准"}"
                 state.damiaoValid -> "云台 ${state.damiaoAngleText}"
                 else -> "轮速实时联动"
             }
@@ -439,7 +442,7 @@ fun Robot3dPreviewCard(
                     .padding(10.dp)
             ) {
                 Text(
-                    text = "车头：主动轮箭头 · 单指旋转 / 双指缩放 / 双击复位",
+                    text = "地面网格 20 cm · 单指旋转 / 双指缩放 / 双击复位",
                     style = MaterialTheme.typography.labelSmall,
                     color = hudTextPrimary.copy(alpha = 0.88f),
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -482,6 +485,7 @@ private class RobotGlController {
     private var targetGimbalRad: Float = 0f
     private var activeGoalRad: Float? = null
     private var liftDirection: LiftDirection = LiftDirection.NONE
+    private var liftTargetFraction = 0f
     private var reduceMotion: Boolean = false
 
     private var bgR: Float = 0.86f
@@ -562,6 +566,7 @@ private class RobotGlController {
         damiaoAngleRad: Float,
         damiaoGoalRad: Float?,
         liftDirection: LiftDirection,
+        liftEstimatedFraction: Float?,
         reduceMotion: Boolean,
         bgR: Float,
         bgG: Float,
@@ -581,6 +586,7 @@ private class RobotGlController {
                     (damiaoValid && abs(this.targetGimbalRad - damiaoAngleRad) > 0.0005f) ||
                     goalChanged ||
                     this.liftDirection != liftDirection ||
+                    (liftEstimatedFraction != null && liftTargetFraction != liftEstimatedFraction) ||
                     this.reduceMotion != reduceMotion ||
                     abs(this.bgR - bgR) > 0.005f ||
                     abs(this.bgG - bgG) > 0.005f ||
@@ -596,6 +602,7 @@ private class RobotGlController {
             }
             this.activeGoalRad = damiaoGoalRad
             this.liftDirection = liftDirection
+            if (liftEstimatedFraction != null) liftTargetFraction = liftEstimatedFraction
             this.reduceMotion = reduceMotion
             this.bgR = bgR
             this.bgG = bgG
@@ -641,6 +648,12 @@ private class RobotGlController {
         private var displayGimbalRad = 0f
         private var hasInitializedGimbal = false
         private var liftPulsePhaseRad = 0f
+        private var displayLiftFraction = 0f
+        private var gridX = 0f
+        private var gridY = 0f
+        private var headingRad = 0f
+        private var displayLeftV = 0f
+        private var displayRightV = 0f
 
         private val projMatrix = FloatArray(16)
         private val viewMatrix = FloatArray(16)
@@ -679,6 +692,7 @@ private class RobotGlController {
                     val snapTargetGimbal: Float
                     val snapGoalRad: Float?
                     val snapLift: LiftDirection
+                    val snapLiftFraction: Float
                     val snapReduce: Boolean
                     val snapBgR: Float
                     val snapBgG: Float
@@ -688,10 +702,12 @@ private class RobotGlController {
                         while (running) {
                             val needsContinuousTick = !reduceMotion && (
                                 (connected && feedbackFresh &&
-                                    (abs(leftWheelMms) > 1.5f || abs(rightWheelMms) > 1.5f)) ||
+                                    (abs(leftWheelMms) > 1.5f || abs(rightWheelMms) > 1.5f ||
+                                        abs(displayLeftV) > 1.5f || abs(displayRightV) > 1.5f)) ||
                                     (connected && damiaoValid &&
                                         abs(targetGimbalRad - displayGimbalRad) > 0.0015f) ||
-                                    (connected && feedbackFresh && liftDirection != LiftDirection.NONE)
+                                    (connected && feedbackFresh && liftDirection != LiftDirection.NONE) ||
+                                    abs(liftTargetFraction - displayLiftFraction) > 0.001f
                                 )
                             if (dirty || needsContinuousTick) {
                                 dirty = false
@@ -713,6 +729,7 @@ private class RobotGlController {
                         snapTargetGimbal = targetGimbalRad
                         snapGoalRad = activeGoalRad
                         snapLift = liftDirection
+                        snapLiftFraction = liftTargetFraction
                         snapReduce = reduceMotion
                         snapBgR = bgR
                         snapBgG = bgG
@@ -734,6 +751,9 @@ private class RobotGlController {
                         liftDir = snapLift,
                         reduceMotion = snapReduce
                     )
+
+                    val liftBlend = if (snapReduce || dtSec <= 0f) 1f else 1f - exp(-dtSec / 0.12f)
+                    displayLiftFraction += (snapLiftFraction - displayLiftFraction) * liftBlend
 
                     drawFrame(
                         azimDeg = snapAzim,
@@ -776,22 +796,35 @@ private class RobotGlController {
             liftDir: LiftDirection,
             reduceMotion: Boolean
         ) {
-            if (connected && feedbackFresh && !reduceMotion && dtSec > 0f) {
+            if (!connected || !feedbackFresh || reduceMotion) {
+                displayLeftV = 0f
+                displayRightV = 0f
+            } else if (dtSec > 0f) {
+                val alpha = 1f - exp(-dtSec / 0.12f)
+                displayLeftV += ((if (abs(leftV) > 1.5f) leftV else 0f) - displayLeftV) * alpha
+                displayRightV += ((if (abs(rightV) > 1.5f) rightV else 0f) - displayRightV) * alpha
+                val turn = (displayRightV - displayLeftV) * dtSec / WHEEL_TRACK_MM
+                val distance = (displayLeftV + displayRightV) * 0.5f * dtSec
+                val midHeading = headingRad + turn * 0.5f
+                gridX = (gridX - distance * cos(midHeading)) % GROUND_GRID_SPACING_MM
+                gridY = (gridY - distance * sin(midHeading)) % GROUND_GRID_SPACING_MM
+                headingRad = (headingRad + turn) % (2f * Math.PI.toFloat())
+
                 val radToDegFactor = (180.0 / Math.PI).toFloat()
-                if (abs(leftV) > 1.5f) {
+                if (abs(displayLeftV) > 1.5f) {
                     leftDriveAngleDeg = wrapDeg(
-                        leftDriveAngleDeg - (leftV / C50cProtocol.DRIVE_WHEEL_RADIUS_MM) * dtSec * radToDegFactor
+                        leftDriveAngleDeg - (displayLeftV / C50cProtocol.DRIVE_WHEEL_RADIUS_MM) * dtSec * radToDegFactor
                     )
                     leftOmniAngleDeg = wrapDeg(
-                        leftOmniAngleDeg - (leftV / C50cProtocol.OMNI_WHEEL_RADIUS_MM) * dtSec * radToDegFactor
+                        leftOmniAngleDeg - (displayLeftV / C50cProtocol.OMNI_WHEEL_RADIUS_MM) * dtSec * radToDegFactor
                     )
                 }
-                if (abs(rightV) > 1.5f) {
+                if (abs(displayRightV) > 1.5f) {
                     rightDriveAngleDeg = wrapDeg(
-                        rightDriveAngleDeg - (rightV / C50cProtocol.DRIVE_WHEEL_RADIUS_MM) * dtSec * radToDegFactor
+                        rightDriveAngleDeg - (displayRightV / C50cProtocol.DRIVE_WHEEL_RADIUS_MM) * dtSec * radToDegFactor
                     )
                     rightOmniAngleDeg = wrapDeg(
-                        rightOmniAngleDeg - (rightV / C50cProtocol.OMNI_WHEEL_RADIUS_MM) * dtSec * radToDegFactor
+                        rightOmniAngleDeg - (displayRightV / C50cProtocol.OMNI_WHEEL_RADIUS_MM) * dtSec * radToDegFactor
                     )
                 }
             }
@@ -843,7 +876,11 @@ private class RobotGlController {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
             val aspect = w.toFloat() / h.toFloat()
-            Matrix.perspectiveM(projMatrix, 0, 35f, aspect, 60f, 6000f)
+            // Preserve a minimum horizontal field of view in narrow preview panes.
+            val verticalFov = Math.toDegrees(
+                2.0 * kotlin.math.atan(kotlin.math.tan(Math.toRadians(17.5)) / aspect.coerceAtMost(1f))
+            ).toFloat()
+            Matrix.perspectiveM(projMatrix, 0, verticalFov, aspect, 60f, 6000f)
 
             val targetX = 0f
             val targetY = 0f
@@ -907,11 +944,21 @@ private class RobotGlController {
 
             for (chunk in gpuBuffers) {
                 when (chunk.partId) {
+                    RobotPartIds.FLOOR_GRID -> {
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        Matrix.rotateM(modelMatrix, 0, -C50cProtocol.radToDeg(headingRad), 0f, 0f, 1f)
+                        Matrix.translateM(modelMatrix, 0, -gridX, -gridY, 0f)
+                        drawChunk(chunk)
+                    }
                     RobotPartIds.FLOOR_SHADOW,
                     RobotPartIds.FLOOR_GUIDE,
-                    RobotPartIds.GIMBAL_COMPASS_RING,
                     RobotPartIds.BASE_TRANSLUCENT -> {
                         Matrix.setIdentityM(modelMatrix, 0)
+                        drawChunk(chunk)
+                    }
+                    RobotPartIds.GIMBAL_COMPASS_RING -> {
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        translateLiftPreview()
                         drawChunk(chunk)
                     }
                     RobotPartIds.WHEEL_MARKER_DRIVE_LEFT -> {
@@ -930,6 +977,7 @@ private class RobotGlController {
                     }
                     RobotPartIds.GIMBAL_HEADING_NEEDLE -> {
                         Matrix.setIdentityM(modelMatrix, 0)
+                        translateLiftPreview()
                         val deg = C50cProtocol.radToDeg(displayGimbalRad)
                         rotateAroundPivot(chunk.pivotX, chunk.pivotY, chunk.pivotZ, deg, 0f, 0f, 1f)
                         GLES20.glUniform1f(uTintBoostLoc, 0.18f)
@@ -939,6 +987,7 @@ private class RobotGlController {
                     RobotPartIds.GIMBAL_TARGET_MARKER -> {
                         if (goalRad != null) {
                             Matrix.setIdentityM(modelMatrix, 0)
+                            translateLiftPreview()
                             val goalDeg = C50cProtocol.radToDeg(goalRad)
                             rotateAroundPivot(chunk.pivotX, chunk.pivotY, chunk.pivotZ, goalDeg, 0f, 0f, 1f)
                             GLES20.glUniform1f(uTintBoostLoc, 0.20f)
@@ -969,10 +1018,16 @@ private class RobotGlController {
             GLES20.glDepthMask(true)
         }
 
+        private fun translateLiftPreview() {
+            // Illustrative travel. The actual full-stroke distance is unknown.
+            Matrix.translateM(modelMatrix, 0, 0f, 0f, displayLiftFraction * 100f)
+        }
+
         private fun buildPartModelMatrix(chunk: GpuChunk) {
             Matrix.setIdentityM(modelMatrix, 0)
             when (chunk.partId) {
                 RobotPartIds.GIMBAL_OPAQUE -> {
+                    translateLiftPreview()
                     val deg = C50cProtocol.radToDeg(displayGimbalRad)
                     rotateAroundPivot(chunk.pivotX, chunk.pivotY, chunk.pivotZ, deg, 0f, 0f, 1f)
                 }
