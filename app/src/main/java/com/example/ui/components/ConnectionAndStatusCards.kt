@@ -72,6 +72,7 @@ fun ChassisStickyHeader(
     onScanAllBle: () -> Unit,
     onDisconnect: () -> Unit,
     onClaimControl: () -> Unit,
+    onEmergencyTakeover: () -> Unit = {},
     onReleaseControl: () -> Unit,
     onEmergencyStop: () -> Unit,
     onOpenUpdate: () -> Unit,
@@ -400,14 +401,15 @@ fun ChassisStickyHeader(
                 ) {
                     val claimLabel = when {
                         state.canDrive -> "已获控制"
+                        state.canTakeoverControl -> "紧急接管"
                         state.ownerCode == C50cProtocol.OWNER_NX -> "NX 占用"
                         state.claimed && !state.paused -> "等待确认"
                         else -> "申请控制"
                     }
 
                     Button(
-                        onClick = onClaimControl,
-                        enabled = state.canClaimControl,
+                        onClick = if (state.canTakeoverControl) onEmergencyTakeover else onClaimControl,
+                        enabled = state.canClaimControl || state.canTakeoverControl,
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier

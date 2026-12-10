@@ -31,7 +31,8 @@ data class ParsedBleOwner(
 data class ParsedBleDamiao(
     val valid: Boolean,
     val angleRad: Float,
-    val replyCount: Int
+    val replyCount: Int,
+    val supportsV13: Boolean = false
 )
 
 sealed interface ParsedBleFrame {
@@ -106,6 +107,24 @@ object C50cProtocol {
      * [5..6]=lift (big-endian s16: +400 up, -400 down, 0 stop),
      * [7..8]=wz (big-endian s16), [9]=XOR(bytes[0..8]), [10]=0x7d.
      */
+    private fun buildV13Frame(mode: Int, argument: Int, value: Int): ByteArray {
+        val frame = buildBleFrame(0, 0)
+        frame[1] = mode.toByte()
+        frame[2] = argument.toByte()
+        frame[3] = (value shr 8).toByte()
+        frame[4] = value.toByte()
+        frame[9] = (0 until 9).fold(0) { xor, i -> xor xor (frame[i].toInt() and 0xff) }.toByte()
+        return frame
+    }
+
+    fun buildTakeoverFrame(): ByteArray = buildV13Frame(0x11, 0, 0)
+
+    fun buildGimbalPositionFrame(angleRad: Float): ByteArray =
+        buildV13Frame(0x22, 50, (angleRad.coerceIn(-2.95f, 2.95f) * 1000f).roundToInt())
+
+    fun buildGimbalVelocityFrame(direction: Int): ByteArray =
+        buildV13Frame(0x23, 0, direction.coerceIn(-1, 1) * 500)
+
     fun buildBleFrame(vx: Int, wz: Int, lift: Int = 0, release: Boolean = false, jog: Int = 0): ByteArray {
         val clampedVx = clampVelocity(vx)
         val clampedWz = clampAngular(wz)
@@ -356,13 +375,15 @@ class BleFrameParser {
                     )
                 }
                 9 -> {
-                    val valid = (frame[1].toInt() and 0xFF) == 1
+                    val flags = frame[1].toInt() and 0xFF
+                    val valid = flags and 1 != 0
                     val angleRad = C50cProtocol.readFloat32LE(frame, 2)
                     val replyCount = frame[6].toInt() and 0xFF
                     parsed.add(
                         ParsedBleFrame.Damiao(
                             ParsedBleDamiao(
                                 valid = valid && angleRad.isFinite(),
+                                supportsV13 = flags and 0x80 != 0,
                                 angleRad = angleRad,
                                 replyCount = replyCount
                             )

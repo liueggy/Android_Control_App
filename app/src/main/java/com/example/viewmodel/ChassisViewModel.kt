@@ -88,6 +88,7 @@ data class ChassisUiState(
     val ownerCode: Int = C50cProtocol.OWNER_NONE,
     val ownerFresh: Boolean = false,
     val canClaimControl: Boolean = false,
+    val canTakeoverControl: Boolean = false,
     val canReleaseControl: Boolean = false,
     val canDrive: Boolean = false,
     val feedbackFresh: Boolean = false,
@@ -178,6 +179,8 @@ class ChassisViewModel internal constructor(
     private var connectedDeviceLabel: String = ""
     private var connectionEpoch: Long = 0L
 
+    private var firmwareV13 = false
+    private var takeoverRequestedAt: Long? = null
     private var owner: Int = 0
     private var ownerStatus: Int = 0
     private var statusByte: Int = 0
@@ -428,6 +431,14 @@ class ChassisViewModel internal constructor(
                                 hasImu = true
                                 enabled = t.enabled
                                 ready = (owner == C50cProtocol.OWNER_BLE && ownerStatus == 1)
+                                val takeoverAt = takeoverRequestedAt
+                                if (takeoverAt != null && ready &&
+                                    now - takeoverAt < 800L && !isInBackground) {
+                                    takeoverRequestedAt = null
+                                    claimed = true
+                                    paused = false
+                                    infoMessage = "等待控制确认"
+                                }
                                 if (!canDriveLocked(now)) {
                                     clearGestureLocked()
                                 } else if (infoMessage == "等待控制确认") {
@@ -442,6 +453,14 @@ class ChassisViewModel internal constructor(
                                 ownerStatus = o.ownerStatus
                                 ownerAtMs = now
                                 ready = (owner == C50cProtocol.OWNER_BLE && ownerStatus == 1)
+                                val takeoverAt = takeoverRequestedAt
+                                if (takeoverAt != null && ready &&
+                                    now - takeoverAt < 800L && !isInBackground) {
+                                    takeoverRequestedAt = null
+                                    claimed = true
+                                    paused = false
+                                    infoMessage = "等待控制确认"
+                                }
                                 if (owner == C50cProtocol.OWNER_NX && (claimed || !paused)) {
                                     clearGestureLocked()
                                     bleClient.clearPending()
@@ -460,6 +479,7 @@ class ChassisViewModel internal constructor(
                             is ParsedBleFrame.Damiao -> {
                                 val d = frame.data
                                 damiaoLastRxAtMs = now
+                                firmwareV13 = d.supportsV13
                                 damiaoValid = d.valid
                                 damiaoAngleRad = d.angleRad
                                 damiaoReplyCount = d.replyCount
@@ -739,6 +759,7 @@ class ChassisViewModel internal constructor(
     }
 
     private suspend fun releaseControlInternal() {
+        synchronized(stateLock) { takeoverRequestedAt = null }
         val wasConnected: Boolean
         val epoch: Long
         synchronized(stateLock) {
@@ -765,6 +786,21 @@ class ChassisViewModel internal constructor(
             }
         }
         publishUiState(forceNumbers = true)
+    }
+
+    fun emergencyTakeover() {
+        synchronized(stateLock) {
+            val now = nowMs()
+            if (!connected || isInBackground || !firmwareV13 || !damiaoFreshLocked(now) ||
+                !ownerFreshLocked(now) || owner != C50cProtocol.OWNER_NX) return
+            clearGestureLocked()
+            bleClient.clearPending()
+            takeoverRequestedAt = now
+            infoMessage = "正在请求蓝牙接管"
+            isErrorInfo = false
+            bleClient.enqueueWrite(C50cProtocol.buildTakeoverFrame(), connectionEpoch)
+        }
+        publishUiState(forceNumbers = false)
     }
 
     fun rearm() {
@@ -938,7 +974,9 @@ class ChassisViewModel internal constructor(
             accepted = true
         }
         if (accepted) {
-            bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, jog = direction), epochToSend)
+            synchronized(stateLock) {
+                bleClient.enqueueWrite(damiaoControlFrameLocked(direction), epochToSend)
+            }
             publishUiState(forceNumbers = false)
         }
     }
@@ -987,7 +1025,9 @@ class ChassisViewModel internal constructor(
             }
         }
         if (accepted) {
-            bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, jog = direction), epochToSend)
+            synchronized(stateLock) {
+                bleClient.enqueueWrite(damiaoControlFrameLocked(direction), epochToSend)
+            }
         }
         publishUiState(forceNumbers = false)
     }
@@ -1047,7 +1087,9 @@ class ChassisViewModel internal constructor(
             }
         }
         if (dirToSend != 0) {
-            bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, jog = dirToSend), epochToSend)
+            synchronized(stateLock) {
+                bleClient.enqueueWrite(damiaoControlFrameLocked(dirToSend), epochToSend)
+            }
         }
         publishUiState(forceNumbers = false)
     }
@@ -1101,7 +1143,9 @@ class ChassisViewModel internal constructor(
             dirToSend = dir
         }
         if (dirToSend != 0) {
-            bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, jog = dirToSend), epochToSend)
+            synchronized(stateLock) {
+                bleClient.enqueueWrite(damiaoControlFrameLocked(dirToSend), epochToSend)
+            }
         }
         publishUiState(forceNumbers = false)
     }
@@ -1164,6 +1208,7 @@ class ChassisViewModel internal constructor(
     }
 
     private fun stopHeldInternal(fromDamiao: Boolean) {
+        synchronized(stateLock) { takeoverRequestedAt = null }
         var sendZeroNow = false
         synchronized(stateLock) {
             val wasDamiao = fromDamiao || isJoggingLocked()
@@ -1184,6 +1229,7 @@ class ChassisViewModel internal constructor(
     fun onAppBackgrounded() {
         synchronized(stateLock) {
             isInBackground = true
+            takeoverRequestedAt = null
         }
         stopHeld()
     }
@@ -1323,12 +1369,25 @@ class ChassisViewModel internal constructor(
         }
     }
 
+    private fun damiaoControlFrameLocked(direction: Int): ByteArray {
+        if (firmwareV13 && direction != 0) {
+            return when (damiaoAutoState) {
+                DamiaoAutoState.HOMING, DamiaoAutoState.MOVING_TO_TARGET, DamiaoAutoState.SWEEPING ->
+                    C50cProtocol.buildGimbalPositionFrame(goalAngleRad)
+                DamiaoAutoState.CONTINUOUS_CRUISE -> C50cProtocol.buildGimbalVelocityFrame(direction)
+                else -> C50cProtocol.buildBleFrame(0, 0, jog = direction)
+            }
+        }
+        return C50cProtocol.buildBleFrame(0, 0, jog = direction)
+    }
+
     private fun tickSend() {
         val vx: Int
         val wz: Int
         val lift: Int
         var sendJogFrame = false
         var jogDir = 0
+        var jogFrame = C50cProtocol.buildBleFrame(0, 0)
         var epochNow = 0L
         var stateChanged = false
 
@@ -1343,6 +1402,9 @@ class ChassisViewModel internal constructor(
             if (isJoggingLocked()) {
                 val prevAuto = damiaoAutoState
                 jogDir = advanceDamiaoSequencerLocked(now)
+                val nativeDirection = if (firmwareV13 && inGapPhase && sweepPauseUntilMs == 0L &&
+                    damiaoAutoState != DamiaoAutoState.IDLE) pulseDir else jogDir
+                jogFrame = damiaoControlFrameLocked(nativeDirection)
                 stateChanged = (prevAuto != damiaoAutoState)
                 epochNow = connectionEpoch
                 if (damiaoAutoState != DamiaoAutoState.IDLE) {
@@ -1366,12 +1428,7 @@ class ChassisViewModel internal constructor(
         }
 
         if (sendJogFrame) {
-            if (jogDir != 0) {
-                bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, jog = jogDir), epochNow)
-            } else {
-                // Gap phase between pulses sends clean zero frame so STM32 resets state 5 -> 0
-                bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, 0, false), epochNow)
-            }
+            bleClient.enqueueWrite(jogFrame, epochNow)
             publishUiState(forceNumbers = false)
             return
         }
@@ -1435,6 +1492,8 @@ class ChassisViewModel internal constructor(
     }
 
     private fun resetFeedbackLocked() {
+        firmwareV13 = false
+        takeoverRequestedAt = null
         owner = 0
         ownerStatus = 0
         statusByte = 0
@@ -1593,6 +1652,8 @@ class ChassisViewModel internal constructor(
                 ownerCode = if (ownFresh) owner else C50cProtocol.OWNER_NONE,
                 ownerFresh = ownFresh,
                 canClaimControl = canClaim,
+                canTakeoverControl = connected && nxOccupied && firmwareV13 && dmFresh &&
+                    takeoverRequestedAt?.let { now - it >= 800L } != false,
                 canReleaseControl = canRelease,
                 canDrive = driveOk,
                 feedbackFresh = fbFresh,

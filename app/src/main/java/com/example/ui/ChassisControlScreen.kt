@@ -213,6 +213,7 @@ fun ChassisControlScreen(
                 onScanAllBle = { requestBleScanWithPermissions(scanAll = true) },
                 onDisconnect = viewModel::disconnect,
                 onClaimControl = viewModel::rearm,
+                onEmergencyTakeover = viewModel::emergencyTakeover,
                 onReleaseControl = viewModel::releaseControl,
                 onEmergencyStop = {
                     pressedKeys.clear()
