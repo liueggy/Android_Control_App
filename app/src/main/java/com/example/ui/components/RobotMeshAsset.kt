@@ -17,9 +17,15 @@ internal object RobotPartIds {
     const val WHEEL_OMNI_LEFT = 5
     const val WHEEL_OMNI_RIGHT = 6
     const val BASE_TRANSLUCENT = 7
+    const val FLOOR_SHADOW = 9
     const val FLOOR_GUIDE = 10
     const val LIFT_ARROW_UP = 11
     const val LIFT_ARROW_DOWN = 12
+    const val GIMBAL_COMPASS_RING = 13
+    const val GIMBAL_HEADING_NEEDLE = 14
+    const val GIMBAL_TARGET_MARKER = 15
+    const val WHEEL_MARKER_DRIVE_LEFT = 16
+    const val WHEEL_MARKER_DRIVE_RIGHT = 17
 }
 
 internal class RobotMeshChunk(
@@ -63,7 +69,7 @@ internal object RobotMeshAsset {
         ) { "Invalid robot 3D mesh header" }
 
         val chunkCount = buf.int
-        val out = ArrayList<RobotMeshChunk>(chunkCount + 3)
+        val out = ArrayList<RobotMeshChunk>(chunkCount + 8)
 
         for (c in 0 until chunkCount) {
             val partId = buf.int
@@ -90,16 +96,9 @@ internal object RobotMeshAsset {
                 val b = (buf.get().toInt() and 0xFF) / 255f
                 val a = (buf.get().toInt() and 0xFF) / 255f
 
-                vb.put(x)
-                vb.put(y)
-                vb.put(z)
-                vb.put(nx)
-                vb.put(ny)
-                vb.put(nz)
-                vb.put(r)
-                vb.put(g)
-                vb.put(b)
-                vb.put(a)
+                vb.put(x); vb.put(y); vb.put(z)
+                vb.put(nx); vb.put(ny); vb.put(nz)
+                vb.put(r); vb.put(g); vb.put(b); vb.put(a)
             }
             vb.position(0)
 
@@ -128,15 +127,47 @@ internal object RobotMeshAsset {
     }
 
     /**
-     * Procedural floor ring + forward (-X, black active drive wheels direction) marker
-     * and open-loop 3D lift direction arrows alongside the lift column.
+     * Studio ground shadow, circular floor dial + forward (-X) arrow, wheel spoke phase markers,
+     * 3D gimbal degree ring + heading/target needles, and open-loop lift arrows.
      */
     private fun buildProceduralGuides(): List<RobotMeshChunk> {
+        // 1. Soft radial ground contact shadow under the 600x550mm chassis
+        val shadowBuilder = MeshBuilder()
+        val shadowSegs = 40
+        val innerRx = 260f
+        val innerRy = 240f
+        val outerRx = 390f
+        val outerRy = 360f
+        for (i in 0 until shadowSegs) {
+            val a0 = (i.toDouble() / shadowSegs) * Math.PI * 2.0
+            val a1 = ((i + 1).toDouble() / shadowSegs) * Math.PI * 2.0
+            val c0 = cos(a0).toFloat()
+            val s0 = sin(a0).toFloat()
+            val c1 = cos(a1).toFloat()
+            val s1 = sin(a1).toFloat()
+            // Core shadow disc
+            shadowBuilder.addTriangleWithColors(
+                0f, 0f, 0.2f, 0.04f, 0.07f, 0.09f, 0.34f,
+                innerRx * c0, innerRy * s0, 0.2f, 0.04f, 0.07f, 0.09f, 0.24f,
+                innerRx * c1, innerRy * s1, 0.2f, 0.04f, 0.07f, 0.09f, 0.24f,
+                0f, 0f, 1f
+            )
+            // Feathered penumbra falloff
+            shadowBuilder.addQuadWithAlphas(
+                innerRx * c0, innerRy * s0, 0.2f, 0.24f,
+                outerRx * c0, outerRy * s0, 0.2f, 0.0f,
+                outerRx * c1, outerRy * s1, 0.2f, 0.0f,
+                innerRx * c1, innerRy * s1, 0.2f, 0.24f,
+                0f, 0f, 1f,
+                0.04f, 0.07f, 0.09f
+            )
+        }
+
+        // 2. Floor perimeter ring & forward (-X) arrow
         val floorBuilder = MeshBuilder()
-        // Subtle circular floor ring at Z = 0.5mm
-        val segments = 48
-        val innerR = 355f
-        val outerR = 365f
+        val segments = 56
+        val innerR = 376f
+        val outerR = 385f
         for (i in 0 until segments) {
             val a0 = (i.toDouble() / segments) * Math.PI * 2.0
             val a1 = ((i + 1).toDouble() / segments) * Math.PI * 2.0
@@ -145,33 +176,122 @@ internal object RobotMeshAsset {
             val c1 = cos(a1).toFloat()
             val s1 = sin(a1).toFloat()
             floorBuilder.addQuad(
-                x0 = innerR * c0, y0 = innerR * s0, z0 = 0.5f,
-                x1 = outerR * c0, y1 = outerR * s0, z1 = 0.5f,
-                x2 = outerR * c1, y2 = outerR * s1, z2 = 0.5f,
-                x3 = innerR * c1, y3 = innerR * s1, z3 = 0.5f,
+                x0 = innerR * c0, y0 = innerR * s0, z0 = 0.6f,
+                x1 = outerR * c0, y1 = outerR * s0, z1 = 0.6f,
+                x2 = outerR * c1, y2 = outerR * s1, z2 = 0.6f,
+                x3 = innerR * c1, y3 = innerR * s1, z3 = 0.6f,
                 nx = 0f, ny = 0f, nz = 1f,
-                r = 0.45f, g = 0.53f, b = 0.62f, a = 0.35f
+                r = 0.32f, g = 0.48f, b = 0.54f, a = 0.42f
             )
         }
-        // Forward direction chevron pointing toward -X (black active drive wheels = forward!)
+        // Forward direction double-chevron pointing toward -X (black active drive wheels = forward)
         floorBuilder.addTriangle(
-            x0 = -435f, y0 = 0f, z0 = 1.2f,
-            x1 = -355f, y1 = -56f, z1 = 1.2f,
-            x2 = -355f, y2 = 56f, z2 = 1.2f,
+            x0 = -465f, y0 = 0f, z0 = 1.3f,
+            x1 = -392f, y1 = -58f, z1 = 1.3f,
+            x2 = -392f, y2 = 58f, z2 = 1.3f,
             nx = 0f, ny = 0f, nz = 1f,
-            r = 0.08f, g = 0.68f, b = 0.76f, a = 0.85f
+            r = 0.06f, g = 0.72f, b = 0.80f, a = 0.90f
         )
 
+        // 3. Stationary Gimbal Degree Scale Ring around Damiao motor axis (25, 0, Z=776)
+        val compassBuilder = MeshBuilder()
+        val gx = 25f
+        val gy = 0f
+        val gz = 776f
+        val ringRIn = 76f
+        val ringROut = 82f
+        val ringSegs = 48
+        for (i in 0 until ringSegs) {
+            val a0 = (i.toDouble() / ringSegs) * Math.PI * 2.0
+            val a1 = ((i + 1).toDouble() / ringSegs) * Math.PI * 2.0
+            val c0 = cos(a0).toFloat()
+            val s0 = sin(a0).toFloat()
+            val c1 = cos(a1).toFloat()
+            val s1 = sin(a1).toFloat()
+            compassBuilder.addDoubleSidedQuad(
+                gx + ringRIn * c0, gy + ringRIn * s0, gz,
+                gx + ringROut * c0, gy + ringROut * s0, gz,
+                gx + ringROut * c1, gy + ringROut * s1, gz,
+                gx + ringRIn * c1, gy + ringRIn * s1, gz,
+                0.38f, 0.56f, 0.62f, 0.55f
+            )
+        }
+        // Cardinal & 45-deg tick marks around gimbal ring (-X = 0 deg home!)
+        for (deg in intArrayOf(0, 45, -45, 90, -90, 135, -135, 180)) {
+            val worldRad = Math.PI + Math.toRadians(deg.toDouble())
+            val dx = cos(worldRad).toFloat()
+            val dy = sin(worldRad).toFloat()
+            val px = -dy
+            val py = dx
+            val isHome = deg == 0
+            val halfW = if (isHome) 5.5f else 3.0f
+            val rStart = if (isHome) 72f else 75f
+            val rEnd = if (isHome) 102f else 92f
+            compassBuilder.addDoubleSidedQuad(
+                gx + dx * rStart - px * halfW, gy + dy * rStart - py * halfW, gz + 0.5f,
+                gx + dx * rEnd - px * halfW, gy + dy * rEnd - py * halfW, gz + 0.5f,
+                gx + dx * rEnd + px * halfW, gy + dy * rEnd + py * halfW, gz + 0.5f,
+                gx + dx * rStart + px * halfW, gy + dy * rStart + py * halfW, gz + 0.5f,
+                r = if (isHome) 0.08f else 0.50f,
+                g = if (isHome) 0.80f else 0.62f,
+                b = if (isHome) 0.72f else 0.68f,
+                a = if (isHome) 0.95f else 0.70f
+            )
+        }
+
+        // 4. Rotating Gimbal Heading Pointer Needle (rotates with GIMBAL_OPAQUE around (25, 0, 778))
+        val needleBuilder = MeshBuilder()
+        needleBuilder.addDoubleSidedTriangle(
+            gx - 118f, gy, gz + 2.0f,
+            gx - 68f, gy - 14f, gz + 2.0f,
+            gx - 68f, gy + 14f, gz + 2.0f,
+            r = 0.12f, g = 0.78f, b = 0.94f, a = 0.96f
+        )
+
+        // 5. Gimbal Target Angle Marker (amber chevron shown when moving toward a target angle)
+        val targetBuilder = MeshBuilder()
+        targetBuilder.addDoubleSidedTriangle(
+            gx - 98f, gy, gz + 3.0f,
+            gx - 124f, gy - 13f, gz + 3.0f,
+            gx - 124f, gy + 13f, gz + 3.0f,
+            r = 0.98f, g = 0.68f, b = 0.10f, a = 0.96f
+        )
+
+        // 6. High-contrast wheel hub rotation index bars on left (-Y) and right (+Y) drive wheels
+        val leftWheelMark = MeshBuilder()
+        leftWheelMark.addDoubleSidedQuad(
+            -175f, -302.5f, 85f,
+            -138f, -302.5f, 85f,
+            -138f, -302.5f, 92f,
+            -175f, -302.5f, 92f,
+            r = 0.20f, g = 0.80f, b = 0.90f, a = 0.92f
+        )
+        val rightWheelMark = MeshBuilder()
+        rightWheelMark.addDoubleSidedQuad(
+            -175f, 302.5f, 85f,
+            -138f, 302.5f, 85f,
+            -138f, 302.5f, 92f,
+            -175f, 302.5f, 92f,
+            r = 0.20f, g = 0.80f, b = 0.90f, a = 0.92f
+        )
+
+        // 7. Lift open-loop directional arrows
         val upBuilder = MeshBuilder()
-        addVerticalArrow(upBuilder, yOffset = 105f, upward = true, r = 0.08f, g = 0.72f, b = 0.65f)
-        addVerticalArrow(upBuilder, yOffset = -105f, upward = true, r = 0.08f, g = 0.72f, b = 0.65f)
+        addVerticalArrow(upBuilder, yOffset = 105f, upward = true, r = 0.08f, g = 0.78f, b = 0.68f)
+        addVerticalArrow(upBuilder, yOffset = -105f, upward = true, r = 0.08f, g = 0.78f, b = 0.68f)
 
         val downBuilder = MeshBuilder()
-        addVerticalArrow(downBuilder, yOffset = 105f, upward = false, r = 0.94f, g = 0.60f, b = 0.12f)
-        addVerticalArrow(downBuilder, yOffset = -105f, upward = false, r = 0.94f, g = 0.60f, b = 0.12f)
+        addVerticalArrow(downBuilder, yOffset = 105f, upward = false, r = 0.96f, g = 0.62f, b = 0.12f)
+        addVerticalArrow(downBuilder, yOffset = -105f, upward = false, r = 0.96f, g = 0.62f, b = 0.12f)
 
         return listOf(
+            shadowBuilder.toChunk(RobotPartIds.FLOOR_SHADOW),
             floorBuilder.toChunk(RobotPartIds.FLOOR_GUIDE),
+            compassBuilder.toChunk(RobotPartIds.GIMBAL_COMPASS_RING),
+            needleBuilder.toChunk(RobotPartIds.GIMBAL_HEADING_NEEDLE, 25f, 0f, 778f),
+            targetBuilder.toChunk(RobotPartIds.GIMBAL_TARGET_MARKER, 25f, 0f, 778f),
+            leftWheelMark.toChunk(RobotPartIds.WHEEL_MARKER_DRIVE_LEFT, -175f, -275f, 85f),
+            rightWheelMark.toChunk(RobotPartIds.WHEEL_MARKER_DRIVE_RIGHT, -175f, 275f, 85f),
             upBuilder.toChunk(RobotPartIds.LIFT_ARROW_UP),
             downBuilder.toChunk(RobotPartIds.LIFT_ARROW_DOWN)
         )
@@ -190,37 +310,35 @@ internal object RobotMeshAsset {
         val tipZ = if (upward) zMid + 68f else zMid - 68f
         val headBaseZ = if (upward) zMid + 20f else zMid - 20f
         val tailZ = if (upward) zMid - 48f else zMid + 48f
-        // Double-sided flat 3D ribbon arrow visible from both sides
         for (sign in intArrayOf(1, -1)) {
-            val nx = 0f
             val ny = sign.toFloat()
             if (sign > 0) {
                 builder.addTriangle(
                     cx, yOffset, tipZ,
                     cx - 32f, yOffset, headBaseZ,
                     cx + 32f, yOffset, headBaseZ,
-                    nx, ny, 0f, r, g, b, 0.92f
+                    0f, ny, 0f, r, g, b, 0.92f
                 )
                 builder.addQuad(
                     cx - 12f, yOffset, headBaseZ,
                     cx + 12f, yOffset, headBaseZ,
                     cx + 12f, yOffset, tailZ,
                     cx - 12f, yOffset, tailZ,
-                    nx, ny, 0f, r, g, b, 0.92f
+                    0f, ny, 0f, r, g, b, 0.92f
                 )
             } else {
                 builder.addTriangle(
                     cx, yOffset, tipZ,
                     cx + 32f, yOffset, headBaseZ,
                     cx - 32f, yOffset, headBaseZ,
-                    nx, ny, 0f, r, g, b, 0.92f
+                    0f, ny, 0f, r, g, b, 0.92f
                 )
                 builder.addQuad(
                     cx + 12f, yOffset, headBaseZ,
                     cx - 12f, yOffset, headBaseZ,
                     cx - 12f, yOffset, tailZ,
                     cx + 12f, yOffset, tailZ,
-                    nx, ny, 0f, r, g, b, 0.92f
+                    0f, ny, 0f, r, g, b, 0.92f
                 )
             }
         }
@@ -255,6 +373,28 @@ internal object RobotMeshAsset {
             indices.add(i0); indices.add(i1); indices.add(i2)
         }
 
+        fun addDoubleSidedTriangle(
+            x0: Float, y0: Float, z0: Float,
+            x1: Float, y1: Float, z1: Float,
+            x2: Float, y2: Float, z2: Float,
+            r: Float, g: Float, b: Float, a: Float
+        ) {
+            addTriangle(x0, y0, z0, x1, y1, z1, x2, y2, z2, 0f, 0f, 1f, r, g, b, a)
+            addTriangle(x0, y0, z0, x2, y2, z2, x1, y1, z1, 0f, 0f, -1f, r, g, b, a)
+        }
+
+        fun addTriangleWithColors(
+            x0: Float, y0: Float, z0: Float, r0: Float, g0: Float, b0: Float, a0: Float,
+            x1: Float, y1: Float, z1: Float, r1: Float, g1: Float, b1: Float, a1: Float,
+            x2: Float, y2: Float, z2: Float, r2: Float, g2: Float, b2: Float, a2: Float,
+            nx: Float, ny: Float, nz: Float
+        ) {
+            val i0 = pushVertex(x0, y0, z0, nx, ny, nz, r0, g0, b0, a0)
+            val i1 = pushVertex(x1, y1, z1, nx, ny, nz, r1, g1, b1, a1)
+            val i2 = pushVertex(x2, y2, z2, nx, ny, nz, r2, g2, b2, a2)
+            indices.add(i0); indices.add(i1); indices.add(i2)
+        }
+
         fun addQuad(
             x0: Float, y0: Float, z0: Float,
             x1: Float, y1: Float, z1: Float,
@@ -271,7 +411,39 @@ internal object RobotMeshAsset {
             indices.add(i0); indices.add(i2); indices.add(i3)
         }
 
-        fun toChunk(partId: Int): RobotMeshChunk {
+        fun addDoubleSidedQuad(
+            x0: Float, y0: Float, z0: Float,
+            x1: Float, y1: Float, z1: Float,
+            x2: Float, y2: Float, z2: Float,
+            x3: Float, y3: Float, z3: Float,
+            r: Float, g: Float, b: Float, a: Float
+        ) {
+            addQuad(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, 0f, 0f, 1f, r, g, b, a)
+            addQuad(x0, y0, z0, x3, y3, z3, x2, y2, z2, x1, y1, z1, 0f, 0f, -1f, r, g, b, a)
+        }
+
+        fun addQuadWithAlphas(
+            x0: Float, y0: Float, z0: Float, a0: Float,
+            x1: Float, y1: Float, z1: Float, a1: Float,
+            x2: Float, y2: Float, z2: Float, a2: Float,
+            x3: Float, y3: Float, z3: Float, a3: Float,
+            nx: Float, ny: Float, nz: Float,
+            r: Float, g: Float, b: Float
+        ) {
+            val i0 = pushVertex(x0, y0, z0, nx, ny, nz, r, g, b, a0)
+            val i1 = pushVertex(x1, y1, z1, nx, ny, nz, r, g, b, a1)
+            val i2 = pushVertex(x2, y2, z2, nx, ny, nz, r, g, b, a2)
+            val i3 = pushVertex(x3, y3, z3, nx, ny, nz, r, g, b, a3)
+            indices.add(i0); indices.add(i1); indices.add(i2)
+            indices.add(i0); indices.add(i2); indices.add(i3)
+        }
+
+        fun toChunk(
+            partId: Int,
+            pivotX: Float = 0f,
+            pivotY: Float = 0f,
+            pivotZ: Float = 0f
+        ): RobotMeshChunk {
             val vCount = floats.size / FLOATS_PER_VERTEX
             val vb = ByteBuffer.allocateDirect(floats.size * 4)
                 .order(ByteOrder.nativeOrder())
@@ -287,9 +459,9 @@ internal object RobotMeshAsset {
 
             return RobotMeshChunk(
                 partId = partId,
-                pivotX = 0f,
-                pivotY = 0f,
-                pivotZ = 0f,
+                pivotX = pivotX,
+                pivotY = pivotY,
+                pivotZ = pivotZ,
                 vertexCount = vCount,
                 indexCount = indices.size,
                 vertexBuffer = vb,

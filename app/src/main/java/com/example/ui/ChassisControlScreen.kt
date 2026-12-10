@@ -14,13 +14,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -50,7 +49,6 @@ import com.example.ui.components.BleScannerBottomSheet
 import com.example.ui.components.ChassisStickyHeader
 import com.example.ui.components.ControlDeckCard
 import com.example.ui.components.Robot3dPreviewCard
-import com.example.ui.components.TelemetryCard
 import com.example.viewmodel.ChassisViewModel
 
 @Composable
@@ -62,7 +60,6 @@ fun ChassisControlScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Hardware keyboard support (WASD / Arrow keys / Spacebar)
     val pressedKeys = remember { mutableStateMapOf<Key, Pair<Float, Float>>() }
 
     LaunchedEffect(state.canDrive) {
@@ -71,7 +68,6 @@ fun ChassisControlScreen(
         }
     }
 
-    // Stop motion immediately and clear held keys when app leaves foreground or screen disposes
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -234,86 +230,119 @@ fun ChassisControlScreen(
             val isExpanded = maxWidth >= 720.dp
 
             if (isExpanded) {
+                // Single-screen dual-pane landscape / tablet cockpit
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(0.95f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                    if (state.show3dPreview) {
                         Robot3dPreviewCard(
                             state = state,
                             onToggleVisible = viewModel::setShow3dPreview,
-                            viewportHeight = 232.dp
-                        )
-                        TelemetryCard(
-                            state = state,
-                            onToggleReduceMotion = viewModel::setReduceMotion
+                            fillAvailableHeight = true,
+                            modifier = Modifier
+                                .weight(0.92f)
+                                .fillMaxHeight()
                         )
                     }
 
                     Column(
                         modifier = Modifier
-                            .weight(1.05f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .weight(if (state.show3dPreview) 1.08f else 1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (!state.show3dPreview) {
+                            Robot3dPreviewCard(
+                                state = state,
+                                onToggleVisible = viewModel::setShow3dPreview,
+                                fillAvailableHeight = false
+                            )
+                        }
+
                         ControlDeckCard(
                             state = state,
+                            onSelectTab = viewModel::selectControlTab,
                             onToggleControlMode = viewModel::setUseJoystick,
                             onDpadChange = viewModel::setDpadInput,
                             onJoystickChange = viewModel::setJoystickInput,
                             onLiftChange = viewModel::setLiftInput,
                             onLiftStop = viewModel::stopLift,
-                            onDamiaoJog = viewModel::setDamiaoJog,
+                            onSelectDamiaoMode = viewModel::selectDamiaoMode,
+                            onDamiaoStepJog = viewModel::setDamiaoJog,
+                            onDamiaoContinuousHold = viewModel::setDamiaoContinuousHold,
+                            onDamiaoHomeZero = viewModel::startDamiaoHome,
+                            onDamiaoTargetDegChange = viewModel::updateDamiaoTargetInputDeg,
+                            onDamiaoStartGotoTarget = viewModel::startDamiaoGotoSelected,
+                            onDamiaoSweepSpanChange = viewModel::updateDamiaoSweepSpanDeg,
+                            onDamiaoToggleSweep = viewModel::toggleDamiaoSweep,
+                            onDamiaoStop = viewModel::stopDamiaoMotion,
                             onStopHeld = viewModel::stopHeld,
                             onMultiTouchConflict = viewModel::onMultiTouchConflict,
                             onMaxVChange = viewModel::updateMaxV,
-                            onMaxWChange = viewModel::updateMaxW
+                            onMaxWChange = viewModel::updateMaxW,
+                            onToggleReduceMotion = viewModel::setReduceMotion,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
             } else {
+                // Single-screen portrait cockpit: Top 3D Viewport + Bottom Switchable Control Bay
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.TopCenter
                 ) {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .fillMaxSize()
                             .widthIn(max = 560.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Robot3dPreviewCard(
-                            state = state,
-                            onToggleVisible = viewModel::setShow3dPreview,
-                            viewportHeight = 196.dp
-                        )
+                        if (state.show3dPreview) {
+                            Robot3dPreviewCard(
+                                state = state,
+                                onToggleVisible = viewModel::setShow3dPreview,
+                                fillAvailableHeight = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(0.36f)
+                            )
+                        } else {
+                            Robot3dPreviewCard(
+                                state = state,
+                                onToggleVisible = viewModel::setShow3dPreview,
+                                fillAvailableHeight = false
+                            )
+                        }
 
                         ControlDeckCard(
                             state = state,
+                            onSelectTab = viewModel::selectControlTab,
                             onToggleControlMode = viewModel::setUseJoystick,
                             onDpadChange = viewModel::setDpadInput,
                             onJoystickChange = viewModel::setJoystickInput,
                             onLiftChange = viewModel::setLiftInput,
                             onLiftStop = viewModel::stopLift,
-                            onDamiaoJog = viewModel::setDamiaoJog,
+                            onSelectDamiaoMode = viewModel::selectDamiaoMode,
+                            onDamiaoStepJog = viewModel::setDamiaoJog,
+                            onDamiaoContinuousHold = viewModel::setDamiaoContinuousHold,
+                            onDamiaoHomeZero = viewModel::startDamiaoHome,
+                            onDamiaoTargetDegChange = viewModel::updateDamiaoTargetInputDeg,
+                            onDamiaoStartGotoTarget = viewModel::startDamiaoGotoSelected,
+                            onDamiaoSweepSpanChange = viewModel::updateDamiaoSweepSpanDeg,
+                            onDamiaoToggleSweep = viewModel::toggleDamiaoSweep,
+                            onDamiaoStop = viewModel::stopDamiaoMotion,
                             onStopHeld = viewModel::stopHeld,
                             onMultiTouchConflict = viewModel::onMultiTouchConflict,
                             onMaxVChange = viewModel::updateMaxV,
-                            onMaxWChange = viewModel::updateMaxW
-                        )
-
-                        TelemetryCard(
-                            state = state,
-                            onToggleReduceMotion = viewModel::setReduceMotion
+                            onMaxWChange = viewModel::updateMaxW,
+                            onToggleReduceMotion = viewModel::setReduceMotion,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(if (state.show3dPreview) 0.64f else 1f)
                         )
                     }
                 }

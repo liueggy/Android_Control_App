@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -40,6 +41,29 @@ enum class LiftDirection {
     NONE,
     UP,
     DOWN
+}
+
+enum class ControlTab {
+    DRIVE,
+    GIMBAL,
+    LIFT,
+    DIAGNOSTICS
+}
+
+enum class DamiaoControlMode {
+    STEP,
+    CONTINUOUS,
+    TARGET,
+    SWEEP
+}
+
+enum class DamiaoAutoState {
+    IDLE,
+    HOLDING_STEP,
+    CONTINUOUS_CRUISE,
+    HOMING,
+    MOVING_TO_TARGET,
+    SWEEPING
 }
 
 data class ChassisUiState(
@@ -79,7 +103,7 @@ data class ChassisUiState(
     val hasImu: Boolean = false,
     val acc: ImuVector = ImuVector(),
     val gyro: ImuVector = ImuVector(),
-    // Damiao CAN position diagnostics (0x5c..0xa7)
+    // Damiao CAN position diagnostics & multi-mode motion state
     val damiaoFresh: Boolean = false,
     val damiaoValid: Boolean = false,
     val damiaoAngleRad: Float = 0f,
@@ -89,7 +113,14 @@ data class ChassisUiState(
     val damiaoStatusText: String = "等待蓝牙回传",
     val activeDamiaoJog: Int = 0,
     val canJogDamiao: Boolean = false,
-    // Control inputs & settings
+    val damiaoMode: DamiaoControlMode = DamiaoControlMode.STEP,
+    val damiaoAutoState: DamiaoAutoState = DamiaoAutoState.IDLE,
+    val damiaoTargetInputDeg: Float = 0f,
+    val damiaoSweepSpanDeg: Int = 45,
+    val damiaoActiveGoalRad: Float? = null,
+    val damiaoTaskLabel: String? = null,
+    // Cockpit deck tab & display settings
+    val selectedTab: ControlTab = ControlTab.DRIVE,
     val useJoystick: Boolean = false,
     val show3dPreview: Boolean = true,
     val reduceMotion: Boolean = false,
@@ -158,11 +189,23 @@ class ChassisViewModel internal constructor(
     private var hasTelemetry: Boolean = false
     private var hasImu: Boolean = false
 
-    // Damiao CAN diagnostics state
+    // Damiao CAN diagnostics & closed-loop pulse sequencer state
     private var damiaoLastRxAtMs: Long = 0L
     private var damiaoValid: Boolean = false
     private var damiaoAngleRad: Float = 0f
     private var damiaoReplyCount: Int = 0
+
+    private var damiaoJog: Int = 0
+    private var damiaoAutoState: DamiaoAutoState = DamiaoAutoState.IDLE
+    private var pulseDir: Int = 0
+    private var inGapPhase: Boolean = false
+    private var phaseStartedAtMs: Long = 0L
+    private var pulseAnchorRad: Float = 0f
+    private var stallCount: Int = 0
+    private var goalAngleRad: Float = 0f
+    private var sweepSpanRad: Float = C50cProtocol.degToRad(45f)
+    private var sweepLegDir: Int = 1
+    private var sweepPauseUntilMs: Long = 0L
 
     private var targetVoltageV: Double = 0.0
     private var targetLeftMms: Double = 0.0
@@ -177,7 +220,6 @@ class ChassisViewModel internal constructor(
     private var activeDpad: DpadDirection = DpadDirection.NONE
     private var liftCmd: Int = C50cProtocol.LIFT_STOP_CMD
     private var activeLift: LiftDirection = LiftDirection.NONE
-    private var damiaoJog: Int = 0
 
     private var maxV: Int = C50cProtocol.DEFAULT_MAX_V
     private var maxW: Int = C50cProtocol.DEFAULT_MAX_W
@@ -309,7 +351,6 @@ class ChassisViewModel internal constructor(
                     connectTimeoutJob?.cancel()
                     connected = true
                     connecting = false
-                    // Read-only telemetry observation first; explicit claim required to send 20Hz frames.
                     claimed = false
                     paused = true
                     connectedDeviceLabel = deviceName
@@ -365,6 +406,7 @@ class ChassisViewModel internal constructor(
 
             override fun onBleBytesReceived(epoch: Long, bytes: ByteArray) {
                 var shouldPublish = false
+                var sendImmediateZeroEpoch: Long? = null
                 synchronized(stateLock) {
                     if (epoch != connectionEpoch) return
                     val frames = bleParser.feed(bytes)
@@ -401,7 +443,6 @@ class ChassisViewModel internal constructor(
                                 ownerAtMs = now
                                 ready = (owner == C50cProtocol.OWNER_BLE && ownerStatus == 1)
                                 if (owner == C50cProtocol.OWNER_NX && (claimed || !paused)) {
-                                    // Bluetooth cannot preempt NX; drop pending claim cleanly.
                                     clearGestureLocked()
                                     bleClient.clearPending()
                                     claimed = false
@@ -422,14 +463,42 @@ class ChassisViewModel internal constructor(
                                 damiaoValid = d.valid
                                 damiaoAngleRad = d.angleRad
                                 damiaoReplyCount = d.replyCount
-                                if (!d.valid && damiaoJog != 0) {
+                                if (!d.valid && isJoggingLocked()) {
                                     clearGestureLocked()
                                     bleClient.clearPending()
+                                } else if (d.valid &&
+                                    (damiaoAutoState == DamiaoAutoState.HOMING ||
+                                        damiaoAutoState == DamiaoAutoState.MOVING_TO_TARGET)
+                                ) {
+                                    val err = goalAngleRad - damiaoAngleRad
+                                    if (abs(err) <= C50cProtocol.DAMIAO_TARGET_DEADBAND_RAD ||
+                                        (pulseDir != 0 && err * pulseDir <= 0f)
+                                    ) {
+                                        val wasHome = damiaoAutoState == DamiaoAutoState.HOMING
+                                        clearGestureLocked()
+                                        bleClient.clearPending()
+                                        infoMessage = if (wasHome) {
+                                            "云台已归零"
+                                        } else {
+                                            String.format(
+                                                Locale.US,
+                                                "云台已到位 %+.1f°",
+                                                C50cProtocol.radToDeg(damiaoAngleRad)
+                                            )
+                                        }
+                                        isErrorInfo = false
+                                        if (connected && !paused && claimed) {
+                                            sendImmediateZeroEpoch = connectionEpoch
+                                        }
+                                    }
                                 }
                                 shouldPublish = true
                             }
                         }
                     }
+                }
+                sendImmediateZeroEpoch?.let { ep ->
+                    bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, 0, false), ep)
                 }
                 if (shouldPublish) publishUiState(forceNumbers = false)
             }
@@ -475,9 +544,9 @@ class ChassisViewModel internal constructor(
             val driveAllowed = canDriveLocked(now)
             val dmFreshAndValid = damiaoFreshLocked(now) && damiaoValid
             if ((!driveAllowed && isAnyMotionActiveLocked()) ||
-                (damiaoJog != 0 && !dmFreshAndValid)
+                (isJoggingLocked() && !dmFreshAndValid)
             ) {
-                val wasJog = damiaoJog != 0
+                val wasJog = isJoggingLocked()
                 clearGestureLocked()
                 bleClient.clearPending()
                 lastStopRequestedAtMs = now
@@ -486,6 +555,36 @@ class ChassisViewModel internal constructor(
             }
         }
         publishUiState(forceNumbers = changed)
+    }
+
+    // --- Tab & Mode Selection ---
+
+    fun selectControlTab(tab: ControlTab) {
+        if (_uiState.value.selectedTab != tab) {
+            if (synchronized(stateLock) { isAnyMotionActiveLocked() }) {
+                stopHeld()
+            }
+            _uiState.update { it.copy(selectedTab = tab) }
+        }
+    }
+
+    fun selectDamiaoMode(mode: DamiaoControlMode) {
+        if (_uiState.value.damiaoMode != mode) {
+            if (synchronized(stateLock) { isJoggingLocked() }) {
+                stopDamiaoMotion()
+            }
+            _uiState.update { it.copy(damiaoMode = mode) }
+        }
+    }
+
+    fun updateDamiaoTargetInputDeg(deg: Float) {
+        val clamped = deg.coerceIn(-165f, 165f)
+        _uiState.update { it.copy(damiaoTargetInputDeg = clamped) }
+    }
+
+    fun updateDamiaoSweepSpanDeg(spanDeg: Int) {
+        val clamped = spanDeg.coerceIn(15, 120)
+        _uiState.update { it.copy(damiaoSweepSpanDeg = clamped) }
     }
 
     fun updateMaxV(value: Int) {
@@ -643,7 +742,7 @@ class ChassisViewModel internal constructor(
         val wasConnected: Boolean
         val epoch: Long
         synchronized(stateLock) {
-            val wasJog = damiaoJog != 0
+            val wasJog = isJoggingLocked()
             clearGestureLocked()
             bleClient.clearPending()
             wasConnected = connected
@@ -724,7 +823,7 @@ class ChassisViewModel internal constructor(
         }
     }
 
-    // --- Motion, Lift & Damiao Input Handlers (Strict 3-Way Mutual Exclusion) ---
+    // --- Motion, Lift & Multi-Mode Damiao Handlers (Strict 3-Way Mutual Exclusion) ---
 
     private fun isDrivingLocked(): Boolean =
         activeDpad != DpadDirection.NONE || jx != 0f || jy != 0f
@@ -732,7 +831,8 @@ class ChassisViewModel internal constructor(
     private fun isLiftingLocked(): Boolean =
         activeLift != LiftDirection.NONE || liftCmd != C50cProtocol.LIFT_STOP_CMD
 
-    private fun isJoggingLocked(): Boolean = damiaoJog != 0
+    private fun isJoggingLocked(): Boolean =
+        damiaoAutoState != DamiaoAutoState.IDLE || damiaoJog != 0
 
     private fun isAnyMotionActiveLocked(): Boolean =
         isDrivingLocked() || isLiftingLocked() || isJoggingLocked()
@@ -806,10 +906,13 @@ class ChassisViewModel internal constructor(
         publishUiState(forceNumbers = false)
     }
 
+    /** Mode 1: Single-step momentary jog (±2.9 deg per hold). */
     fun setDamiaoJog(direction: Int) {
         if (direction == 0) {
-            val wasJogging = synchronized(stateLock) { damiaoJog != 0 }
-            if (wasJogging) stopHeldInternal(fromDamiao = true)
+            val wasStep = synchronized(stateLock) {
+                damiaoAutoState == DamiaoAutoState.HOLDING_STEP || damiaoJog != 0
+            }
+            if (wasStep) stopHeldInternal(fromDamiao = true)
             return
         }
         var epochToSend = 0L
@@ -827,6 +930,7 @@ class ChassisViewModel internal constructor(
             }
             clearGestureLocked()
             bleClient.clearPending()
+            damiaoAutoState = DamiaoAutoState.HOLDING_STEP
             damiaoJog = direction
             lastStopRequestedAtMs = 0L
             lastStopWasDamiao = false
@@ -837,6 +941,173 @@ class ChassisViewModel internal constructor(
             bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, jog = direction), epochToSend)
             publishUiState(forceNumbers = false)
         }
+    }
+
+    /** Mode 2: Hold-to-cruise continuous rotation (auto-pulsed closed-loop, instant stop on release). */
+    fun setDamiaoContinuousHold(direction: Int) {
+        if (direction == 0) {
+            val wasContinuous = synchronized(stateLock) {
+                damiaoAutoState == DamiaoAutoState.CONTINUOUS_CRUISE
+            }
+            if (wasContinuous) stopHeldInternal(fromDamiao = true)
+            return
+        }
+        var epochToSend = 0L
+        var accepted = false
+        synchronized(stateLock) {
+            val now = nowMs()
+            if (direction !in -1..1 ||
+                !canDriveLocked(now) ||
+                isDrivingLocked() ||
+                isLiftingLocked() ||
+                !damiaoValid ||
+                !damiaoFreshLocked(now)
+            ) {
+                return
+            }
+            if ((direction > 0 && damiaoAngleRad >= C50cProtocol.DAMIAO_SAFE_LIMIT_RAD) ||
+                (direction < 0 && damiaoAngleRad <= -C50cProtocol.DAMIAO_SAFE_LIMIT_RAD)
+            ) {
+                infoMessage = "已达云台行程边界"
+                isErrorInfo = true
+            } else {
+                clearGestureLocked()
+                bleClient.clearPending()
+                damiaoAutoState = DamiaoAutoState.CONTINUOUS_CRUISE
+                pulseDir = direction
+                inGapPhase = false
+                phaseStartedAtMs = now
+                pulseAnchorRad = damiaoAngleRad
+                stallCount = 0
+                damiaoJog = direction
+                lastStopRequestedAtMs = 0L
+                lastStopWasDamiao = false
+                epochToSend = connectionEpoch
+                accepted = true
+            }
+        }
+        if (accepted) {
+            bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, jog = direction), epochToSend)
+        }
+        publishUiState(forceNumbers = false)
+    }
+
+    /** One-tap Return-to-Zero (0.0 deg / 0.0 rad CAN origin). */
+    fun startDamiaoHome() {
+        startDamiaoGotoDeg(0f, isHome = true)
+    }
+
+    /** Mode 3: Move to selected target angle in degrees. */
+    fun startDamiaoGotoSelected() {
+        startDamiaoGotoDeg(_uiState.value.damiaoTargetInputDeg, isHome = false)
+    }
+
+    fun startDamiaoGotoDeg(targetDeg: Float, isHome: Boolean = abs(targetDeg) < 0.05f) {
+        var epochToSend = 0L
+        var dirToSend = 0
+        synchronized(stateLock) {
+            val now = nowMs()
+            if (!canDriveLocked(now) ||
+                isDrivingLocked() ||
+                isLiftingLocked() ||
+                !damiaoValid ||
+                !damiaoFreshLocked(now)
+            ) {
+                return
+            }
+            val goalRad = C50cProtocol.degToRad(targetDeg)
+                .coerceIn(-C50cProtocol.DAMIAO_SAFE_LIMIT_RAD, C50cProtocol.DAMIAO_SAFE_LIMIT_RAD)
+            val err = goalRad - damiaoAngleRad
+            if (abs(err) <= C50cProtocol.DAMIAO_TARGET_DEADBAND_RAD) {
+                clearGestureLocked()
+                infoMessage = if (isHome) "云台已在零位" else "云台已在目标角度"
+                isErrorInfo = false
+            } else {
+                val dir = if (err > 0f) 1 else -1
+                clearGestureLocked()
+                bleClient.clearPending()
+                damiaoAutoState = if (isHome) DamiaoAutoState.HOMING else DamiaoAutoState.MOVING_TO_TARGET
+                goalAngleRad = goalRad
+                pulseDir = dir
+                inGapPhase = false
+                phaseStartedAtMs = now
+                pulseAnchorRad = damiaoAngleRad
+                stallCount = 0
+                damiaoJog = dir
+                lastStopRequestedAtMs = 0L
+                lastStopWasDamiao = false
+                infoMessage = if (isHome) {
+                    "云台归零中..."
+                } else {
+                    String.format(Locale.US, "云台转向 %+.0f°", C50cProtocol.radToDeg(goalRad))
+                }
+                isErrorInfo = false
+                epochToSend = connectionEpoch
+                dirToSend = dir
+            }
+        }
+        if (dirToSend != 0) {
+            bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, jog = dirToSend), epochToSend)
+        }
+        publishUiState(forceNumbers = false)
+    }
+
+    /** Mode 4: Reciprocating mapping sweep (±spanDeg around 0 deg). */
+    fun toggleDamiaoSweep() {
+        val alreadySweeping = synchronized(stateLock) {
+            damiaoAutoState == DamiaoAutoState.SWEEPING
+        }
+        if (alreadySweeping) {
+            stopDamiaoMotion()
+            return
+        }
+        val spanDeg = _uiState.value.damiaoSweepSpanDeg
+        var epochToSend = 0L
+        var dirToSend = 0
+        synchronized(stateLock) {
+            val now = nowMs()
+            if (!canDriveLocked(now) ||
+                isDrivingLocked() ||
+                isLiftingLocked() ||
+                !damiaoValid ||
+                !damiaoFreshLocked(now)
+            ) {
+                return
+            }
+            val spanRad = C50cProtocol.degToRad(spanDeg.toFloat())
+                .coerceIn(0.20f, C50cProtocol.DAMIAO_SAFE_LIMIT_RAD)
+            val initialLeg = if (damiaoAngleRad <= 0f) 1 else -1
+            val firstGoal = initialLeg * spanRad
+            val dir = if (firstGoal >= damiaoAngleRad) 1 else -1
+
+            clearGestureLocked()
+            bleClient.clearPending()
+            damiaoAutoState = DamiaoAutoState.SWEEPING
+            sweepSpanRad = spanRad
+            sweepLegDir = initialLeg
+            sweepPauseUntilMs = 0L
+            goalAngleRad = firstGoal
+            pulseDir = dir
+            inGapPhase = false
+            phaseStartedAtMs = now
+            pulseAnchorRad = damiaoAngleRad
+            stallCount = 0
+            damiaoJog = dir
+            lastStopRequestedAtMs = 0L
+            lastStopWasDamiao = false
+            infoMessage = "往复摆扫 ±${spanDeg}°"
+            isErrorInfo = false
+            epochToSend = connectionEpoch
+            dirToSend = dir
+        }
+        if (dirToSend != 0) {
+            bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, jog = dirToSend), epochToSend)
+        }
+        publishUiState(forceNumbers = false)
+    }
+
+    fun stopDamiaoMotion() {
+        stopHeldInternal(fromDamiao = true)
     }
 
     fun setLiftInput(direction: LiftDirection) {
@@ -895,7 +1166,7 @@ class ChassisViewModel internal constructor(
     private fun stopHeldInternal(fromDamiao: Boolean) {
         var sendZeroNow = false
         synchronized(stateLock) {
-            val wasDamiao = fromDamiao || damiaoJog != 0
+            val wasDamiao = fromDamiao || isJoggingLocked()
             clearGestureLocked()
             bleClient.clearPending()
             if (connected) {
@@ -931,12 +1202,136 @@ class ChassisViewModel internal constructor(
         publishUiState(forceNumbers = false)
     }
 
-    // --- Internal Protocol Dispatch ---
+    // --- Closed-Loop Damiao Pulse Sequencer & Protocol Dispatch ---
+
+    private fun advanceDamiaoSequencerLocked(now: Long): Int {
+        if (damiaoAutoState == DamiaoAutoState.IDLE) return 0
+        if (!canDriveLocked(now) || !damiaoValid || !damiaoFreshLocked(now)) {
+            clearGestureLocked()
+            bleClient.clearPending()
+            return 0
+        }
+
+        when (damiaoAutoState) {
+            DamiaoAutoState.IDLE -> return 0
+
+            DamiaoAutoState.HOLDING_STEP -> return damiaoJog
+
+            DamiaoAutoState.CONTINUOUS_CRUISE -> {
+                if ((pulseDir > 0 && damiaoAngleRad >= C50cProtocol.DAMIAO_SAFE_LIMIT_RAD) ||
+                    (pulseDir < 0 && damiaoAngleRad <= -C50cProtocol.DAMIAO_SAFE_LIMIT_RAD)
+                ) {
+                    clearGestureLocked()
+                    infoMessage = "已达云台行程边界"
+                    isErrorInfo = false
+                    return 0
+                }
+                return stepPulseCycleLocked(now, nextDirection = pulseDir)
+            }
+
+            DamiaoAutoState.HOMING, DamiaoAutoState.MOVING_TO_TARGET -> {
+                val wasHome = damiaoAutoState == DamiaoAutoState.HOMING
+                val err = goalAngleRad - damiaoAngleRad
+                if (abs(err) <= C50cProtocol.DAMIAO_TARGET_DEADBAND_RAD ||
+                    (pulseDir != 0 && err * pulseDir <= 0f)
+                ) {
+                    clearGestureLocked()
+                    infoMessage = if (wasHome) {
+                        "云台已归零"
+                    } else {
+                        String.format(
+                            Locale.US,
+                            "云台已到位 %+.1f°",
+                            C50cProtocol.radToDeg(damiaoAngleRad)
+                        )
+                    }
+                    isErrorInfo = false
+                    return 0
+                }
+                val desiredDir = if (err > 0f) 1 else -1
+                return stepPulseCycleLocked(now, nextDirection = desiredDir)
+            }
+
+            DamiaoAutoState.SWEEPING -> {
+                if (sweepPauseUntilMs > 0L) {
+                    if (now < sweepPauseUntilMs) {
+                        damiaoJog = 0
+                        return 0
+                    }
+                    sweepPauseUntilMs = 0L
+                    sweepLegDir = -sweepLegDir
+                    goalAngleRad = sweepLegDir * sweepSpanRad
+                    val nextErr = goalAngleRad - damiaoAngleRad
+                    pulseDir = if (nextErr >= 0f) 1 else -1
+                    pulseAnchorRad = damiaoAngleRad
+                    stallCount = 0
+                    inGapPhase = false
+                    phaseStartedAtMs = now
+                    damiaoJog = pulseDir
+                    return pulseDir
+                }
+
+                val err = goalAngleRad - damiaoAngleRad
+                if (abs(err) <= C50cProtocol.DAMIAO_TARGET_DEADBAND_RAD ||
+                    (pulseDir != 0 && err * pulseDir <= 0f)
+                ) {
+                    sweepPauseUntilMs = now + C50cProtocol.DAMIAO_SWEEP_PAUSE_MS
+                    inGapPhase = true
+                    damiaoJog = 0
+                    return 0
+                }
+                val desiredDir = if (err > 0f) 1 else -1
+                return stepPulseCycleLocked(now, nextDirection = desiredDir)
+            }
+        }
+    }
+
+    private fun stepPulseCycleLocked(now: Long, nextDirection: Int): Int {
+        if (!inGapPhase) {
+            if (now - phaseStartedAtMs < C50cProtocol.DAMIAO_PULSE_HOLD_MS) {
+                damiaoJog = pulseDir
+                return pulseDir
+            }
+            inGapPhase = true
+            phaseStartedAtMs = now
+            damiaoJog = 0
+            return 0
+        } else {
+            if (now - phaseStartedAtMs < C50cProtocol.DAMIAO_PULSE_GAP_MS) {
+                damiaoJog = 0
+                return 0
+            }
+            val moved = (damiaoAngleRad - pulseAnchorRad) * pulseDir
+            if (moved < C50cProtocol.DAMIAO_STALL_MIN_PROGRESS_RAD) {
+                stallCount++
+            } else {
+                stallCount = 0
+            }
+            if (stallCount >= C50cProtocol.DAMIAO_MAX_STALL_PULSES) {
+                clearGestureLocked()
+                bleClient.clearPending()
+                infoMessage = "云台角度未变化，已自动停止"
+                isErrorInfo = true
+                return 0
+            }
+            pulseDir = nextDirection
+            pulseAnchorRad = damiaoAngleRad
+            inGapPhase = false
+            phaseStartedAtMs = now
+            damiaoJog = pulseDir
+            return pulseDir
+        }
+    }
 
     private fun tickSend() {
         val vx: Int
         val wz: Int
         val lift: Int
+        var sendJogFrame = false
+        var jogDir = 0
+        var epochNow = 0L
+        var stateChanged = false
+
         synchronized(stateLock) {
             if (!connected || paused || !claimed) return
             if (isInBackground) {
@@ -945,25 +1340,46 @@ class ChassisViewModel internal constructor(
             }
             val now = nowMs()
             val driveAllowed = canDriveLocked(now)
-            if (damiaoJog != 0) {
-                if (driveAllowed && damiaoValid && damiaoFreshLocked(now)) {
-                    bleClient.enqueueWrite(
-                        C50cProtocol.buildBleFrame(0, 0, jog = damiaoJog),
-                        connectionEpoch
-                    )
-                    return
+            if (isJoggingLocked()) {
+                val prevAuto = damiaoAutoState
+                jogDir = advanceDamiaoSequencerLocked(now)
+                stateChanged = (prevAuto != damiaoAutoState)
+                epochNow = connectionEpoch
+                if (damiaoAutoState != DamiaoAutoState.IDLE) {
+                    sendJogFrame = true
+                    vx = 0
+                    wz = 0
+                    lift = C50cProtocol.LIFT_STOP_CMD
+                } else {
+                    vx = 0
+                    wz = 0
+                    lift = C50cProtocol.LIFT_STOP_CMD
                 }
-                clearGestureLocked()
-                bleClient.clearPending()
+            } else {
+                if (!driveAllowed) {
+                    clearGestureLocked()
+                }
+                vx = if (driveAllowed) C50cProtocol.computeTargetVx(jy, maxV) else 0
+                wz = if (driveAllowed) C50cProtocol.computeTargetWz(jx, maxW) else 0
+                lift = if (driveAllowed) liftCmd else C50cProtocol.LIFT_STOP_CMD
             }
-            if (!driveAllowed) {
-                clearGestureLocked()
-            }
-            vx = if (driveAllowed) C50cProtocol.computeTargetVx(jy, maxV) else 0
-            wz = if (driveAllowed) C50cProtocol.computeTargetWz(jx, maxW) else 0
-            lift = if (driveAllowed) liftCmd else C50cProtocol.LIFT_STOP_CMD
         }
+
+        if (sendJogFrame) {
+            if (jogDir != 0) {
+                bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, jog = jogDir), epochNow)
+            } else {
+                // Gap phase between pulses sends clean zero frame so STM32 resets state 5 -> 0
+                bleClient.enqueueWrite(C50cProtocol.buildBleFrame(0, 0, 0, false), epochNow)
+            }
+            publishUiState(forceNumbers = false)
+            return
+        }
+
         sendCommand(vx, wz, lift)
+        if (stateChanged) {
+            publishUiState(forceNumbers = true)
+        }
     }
 
     private fun sendCommand(vx: Int, wz: Int, lift: Int) {
@@ -1002,7 +1418,13 @@ class ChassisViewModel internal constructor(
         )
 
     private fun clearGestureLocked() {
+        damiaoAutoState = DamiaoAutoState.IDLE
         damiaoJog = 0
+        pulseDir = 0
+        inGapPhase = false
+        phaseStartedAtMs = 0L
+        stallCount = 0
+        sweepPauseUntilMs = 0L
         jx = 0f
         jy = 0f
         activeDpad = DpadDirection.NONE
@@ -1113,11 +1535,35 @@ class ChassisViewModel internal constructor(
             val canRelease = connected && (claimed || !paused)
             val canJog = driveOk && dmValidNow && !isDrivingLocked() && !isLiftingLocked()
 
+            val activeGoal = when (damiaoAutoState) {
+                DamiaoAutoState.HOMING,
+                DamiaoAutoState.MOVING_TO_TARGET,
+                DamiaoAutoState.SWEEPING -> goalAngleRad
+                else -> null
+            }
+
+            val dmTaskText = when (damiaoAutoState) {
+                DamiaoAutoState.IDLE -> null
+                DamiaoAutoState.HOLDING_STEP -> if (damiaoJog < 0) "点动 -2.9°" else "点动 +2.9°"
+                DamiaoAutoState.CONTINUOUS_CRUISE -> if (pulseDir < 0) "连续左旋" else "连续右旋"
+                DamiaoAutoState.HOMING -> "归零中 → 0.0°"
+                DamiaoAutoState.MOVING_TO_TARGET -> String.format(
+                    Locale.US,
+                    "转向 %+.0f°",
+                    C50cProtocol.radToDeg(goalAngleRad)
+                )
+                DamiaoAutoState.SWEEPING -> String.format(
+                    Locale.US,
+                    "摆扫 → %+.0f°",
+                    C50cProtocol.radToDeg(goalAngleRad)
+                )
+            }
+
             val stopBanner = if (lastStopRequestedAtMs > 0L && (now - lastStopRequestedAtMs) <= 2200L) {
                 when {
                     !connected || !fbFresh -> "已请求停止 · 反馈未确认"
                     lastStopWasDamiao && !dmValidNow -> "已请求停止 · CAN 未确认"
-                    lastStopWasDamiao -> "已松开点动"
+                    lastStopWasDamiao -> "云台已停止"
                     abs(targetLeftMms) <= 6.0 && abs(targetRightMms) <= 6.0 -> "已停稳（轮速 0）"
                     else -> "已请求停止 · 减速中"
                 }
@@ -1174,8 +1620,11 @@ class ChassisViewModel internal constructor(
                 damiaoAngleText = dmAngleText,
                 damiaoReplyCount = damiaoReplyCount,
                 damiaoStatusText = dmStatusText,
-                activeDamiaoJog = damiaoJog,
+                activeDamiaoJog = if (damiaoAutoState == DamiaoAutoState.HOLDING_STEP) damiaoJog else pulseDir.takeIf { damiaoAutoState != DamiaoAutoState.IDLE } ?: 0,
                 canJogDamiao = canJog,
+                damiaoAutoState = damiaoAutoState,
+                damiaoActiveGoalRad = activeGoal,
+                damiaoTaskLabel = dmTaskText,
                 maxV = maxV,
                 maxW = maxW,
                 activeDpad = activeDpad,

@@ -2,7 +2,10 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,10 +13,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,8 +29,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowDropDown
@@ -36,13 +43,12 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.OpenWith
-import androidx.compose.material.icons.rounded.RotateLeft
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -50,12 +56,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -66,40 +79,55 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.protocol.C50cProtocol
 import com.example.ui.theme.LocalSemanticStatusColors
-import com.example.ui.theme.TelemetryNumberMedium
 import com.example.ui.theme.TelemetryNumberSmall
 import com.example.viewmodel.ChassisUiState
+import com.example.viewmodel.ControlTab
+import com.example.viewmodel.DamiaoAutoState
+import com.example.viewmodel.DamiaoControlMode
 import com.example.viewmodel.DpadDirection
 import com.example.viewmodel.LiftDirection
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
+/**
+ * Unified Single-Screen Cockpit Control Bay:
+ * Switches cleanly in-place between 行走 / 云台 / 升降 / 诊断 so the 3D robot viewport
+ * and active controls are always visible together on one phone screen.
+ */
 @Composable
 fun ControlDeckCard(
     state: ChassisUiState,
+    onSelectTab: (ControlTab) -> Unit,
     onToggleControlMode: (Boolean) -> Unit,
     onDpadChange: (DpadDirection) -> Unit,
     onJoystickChange: (Float, Float) -> Unit,
     onLiftChange: (LiftDirection) -> Unit,
     onLiftStop: () -> Unit,
-    onDamiaoJog: (Int) -> Unit,
+    onSelectDamiaoMode: (DamiaoControlMode) -> Unit,
+    onDamiaoStepJog: (Int) -> Unit,
+    onDamiaoContinuousHold: (Int) -> Unit,
+    onDamiaoHomeZero: () -> Unit,
+    onDamiaoTargetDegChange: (Float) -> Unit,
+    onDamiaoStartGotoTarget: () -> Unit,
+    onDamiaoSweepSpanChange: (Int) -> Unit,
+    onDamiaoToggleSweep: () -> Unit,
+    onDamiaoStop: () -> Unit,
     onStopHeld: () -> Unit,
     onMultiTouchConflict: () -> Unit,
     onMaxVChange: (Int) -> Unit,
     onMaxWChange: (Int) -> Unit,
+    onToggleReduceMotion: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val semantic = LocalSemanticStatusColors.current
     val isDriving = state.activeDpad != DpadDirection.NONE || state.joyX != 0f || state.joyY != 0f
     val isLifting = state.activeLift != LiftDirection.NONE
-    val isJogging = state.activeDamiaoJog != 0
-
-    val driveEnabled = state.canDrive && !isLifting && !isJogging
-    val liftEnabled = state.canDrive && !isDriving && !isJogging
+    val isJogging = state.damiaoAutoState != DamiaoAutoState.IDLE || state.activeDamiaoJog != 0
 
     ElevatedCard(
         modifier = modifier.fillMaxWidth(),
@@ -110,13 +138,400 @@ fun ControlDeckCard(
         elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. Drive Header + Mode Switch
+            // Top 4-Tab Cockpit Deck Switcher (48dp touch height)
+            CockpitDeckTabBar(
+                selectedTab = state.selectedTab,
+                isDriving = isDriving,
+                isGimbalActive = isJogging,
+                isLifting = isLifting,
+                gimbalBadge = if (state.damiaoValid) state.damiaoAngleText else null,
+                onSelectTab = onSelectTab
+            )
+
+            // Active Deck Stage
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+            ) {
+                val stageHeight = maxHeight
+
+                AnimatedContent(
+                    targetState = state.selectedTab,
+                    transitionSpec = {
+                        if (state.reduceMotion) {
+                            fadeIn(snap()) togetherWith fadeOut(snap())
+                        } else {
+                            fadeIn(tween(140)) togetherWith fadeOut(tween(100))
+                        }
+                    },
+                    label = "cockpit_tab_stage"
+                ) { tab ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        when (tab) {
+                            ControlTab.DRIVE -> {
+                                DriveDeckContent(
+                                    state = state,
+                                    driveEnabled = state.canDrive && !isLifting && !isJogging,
+                                    availableHeight = stageHeight,
+                                    onToggleControlMode = onToggleControlMode,
+                                    onDpadChange = onDpadChange,
+                                    onJoystickChange = onJoystickChange,
+                                    onStopHeld = onStopHeld,
+                                    onMultiTouchConflict = onMultiTouchConflict,
+                                    onMaxVChange = onMaxVChange,
+                                    onMaxWChange = onMaxWChange
+                                )
+                            }
+
+                            ControlTab.GIMBAL -> {
+                                DamiaoControlPanel(
+                                    state = state,
+                                    onSelectMode = onSelectDamiaoMode,
+                                    onStepJog = onDamiaoStepJog,
+                                    onContinuousHold = onDamiaoContinuousHold,
+                                    onHomeZero = onDamiaoHomeZero,
+                                    onTargetDegChange = onDamiaoTargetDegChange,
+                                    onStartGotoTarget = onDamiaoStartGotoTarget,
+                                    onSweepSpanChange = onDamiaoSweepSpanChange,
+                                    onToggleSweep = onDamiaoToggleSweep,
+                                    onStopDamiao = onDamiaoStop,
+                                    onMultiTouchConflict = onMultiTouchConflict
+                                )
+                            }
+
+                            ControlTab.LIFT -> {
+                                LiftDeckContent(
+                                    enabled = state.canDrive && !isDriving && !isJogging,
+                                    stopEnabled = state.canDrive,
+                                    activeLift = state.activeLift,
+                                    onLiftChange = onLiftChange,
+                                    onLiftStop = onLiftStop,
+                                    onMultiTouchConflict = onMultiTouchConflict
+                                )
+                            }
+
+                            ControlTab.DIAGNOSTICS -> {
+                                DiagnosticsDeckPanel(
+                                    state = state,
+                                    onToggleReduceMotion = onToggleReduceMotion
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CockpitDeckTabBar(
+    selectedTab: ControlTab,
+    isDriving: Boolean,
+    isGimbalActive: Boolean,
+    isLifting: Boolean,
+    gimbalBadge: String?,
+    onSelectTab: (ControlTab) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val semantic = LocalSemanticStatusColors.current
+
+    data class TabItem(
+        val tab: ControlTab,
+        val label: String,
+        val icon: ImageVector,
+        val activeDot: Boolean,
+        val subBadge: String? = null
+    )
+
+    val tabs = listOf(
+        TabItem(ControlTab.DRIVE, "行走", Icons.Rounded.Gamepad, isDriving),
+        TabItem(ControlTab.GIMBAL, "云台", Icons.Rounded.RotateRight, isGimbalActive, gimbalBadge),
+        TabItem(ControlTab.LIFT, "升降", Icons.Rounded.Height, isLifting),
+        TabItem(ControlTab.DIAGNOSTICS, "诊断", Icons.Rounded.Tune, false)
+    )
+
+    Surface(
+        shape = RoundedCornerShape(15.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            tabs.forEach { item ->
+                val selected = selectedTab == item.tab
+                Surface(
+                    shape = RoundedCornerShape(11.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.surfaceContainerLowest
+                    } else {
+                        Color.Transparent
+                    },
+                    tonalElevation = if (selected) 2.dp else 0.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectTab(item.tab)
+                        }
+                        .testTag("cockpit_tab_${item.tab.name.lowercase()}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = null,
+                            tint = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1
+                        )
+                        if (item.activeDot) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(semantic.online)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DriveDeckContent(
+    state: ChassisUiState,
+    driveEnabled: Boolean,
+    availableHeight: Dp,
+    onToggleControlMode: (Boolean) -> Unit,
+    onDpadChange: (DpadDirection) -> Unit,
+    onJoystickChange: (Float, Float) -> Unit,
+    onStopHeld: () -> Unit,
+    onMultiTouchConflict: () -> Unit,
+    onMaxVChange: (Int) -> Unit,
+    onMaxWChange: (Int) -> Unit
+) {
+    // Adapt touch-pad height cleanly to screen size so sliders and pad both stay visible without scrolling
+    val padHeight = when {
+        availableHeight < 250.dp -> 158.dp
+        availableHeight < 310.dp -> 176.dp
+        else -> 196.dp
+    }
+    val dpadButtonSize = ((padHeight - 16.dp) / 3f).coerceIn(48.dp, 62.dp)
+
+    val cmdFraction by animateFloatAsState(
+        targetValue = (state.cmdVx / C50cProtocol.MAX_V.toFloat()).coerceIn(-1f, 1f),
+        animationSpec = if (state.reduceMotion) snap() else tween(110),
+        label = "cmd_bar"
+    )
+    val leftFraction by animateFloatAsState(
+        targetValue = if (state.feedbackFresh) (state.leftWheelMms / C50cProtocol.MAX_V.toFloat()).coerceIn(-1f, 1f) else 0f,
+        animationSpec = if (state.reduceMotion) snap() else tween(140),
+        label = "left_bar"
+    )
+    val rightFraction by animateFloatAsState(
+        targetValue = if (state.feedbackFresh) (state.rightWheelMms / C50cProtocol.MAX_V.toFloat()).coerceIn(-1f, 1f) else 0f,
+        animationSpec = if (state.reduceMotion) snap() else tween(140),
+        label = "right_bar"
+    )
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // 1. Speed Telemetry Row + D-Pad / Joystick Toggle
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            InlineSpeedGaugeCell(
+                label = "指令 Vx/Wz",
+                value = "${state.cmdVx}/${state.cmdWz}",
+                signedFraction = cmdFraction,
+                barColor = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .weight(1.08f)
+                    .testTag("metric_cmd_v")
+            )
+            InlineSpeedGaugeCell(
+                label = "左轮 mm/s",
+                value = if (state.feedbackFresh) state.leftWheelMms.toString() else "—",
+                signedFraction = leftFraction,
+                barColor = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier
+                    .weight(0.96f)
+                    .testTag("metric_left_wheel")
+            )
+            InlineSpeedGaugeCell(
+                label = "右轮 mm/s",
+                value = if (state.feedbackFresh) state.rightWheelMms.toString() else "—",
+                signedFraction = rightFraction,
+                barColor = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier
+                    .weight(0.96f)
+                    .testTag("metric_right_wheel")
+            )
+
+            FilledTonalButton(
+                onClick = { onToggleControlMode(!state.useJoystick) },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(11.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("control_mode_toggle_button")
+            ) {
+                Icon(
+                    imageVector = if (state.useJoystick) Icons.Rounded.OpenWith else Icons.Rounded.Gamepad,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = if (state.useJoystick) "按键" else "摇杆",
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+
+        // 2. Main Drive Touch Pad (D-Pad or Virtual Joystick)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(padHeight),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedContent(
+                targetState = state.useJoystick,
+                transitionSpec = {
+                    if (state.reduceMotion) {
+                        fadeIn(snap()) togetherWith fadeOut(snap())
+                    } else {
+                        fadeIn(tween(140)) togetherWith fadeOut(tween(110))
+                    }
+                },
+                label = "control_surface"
+            ) { joystickMode ->
+                if (joystickMode) {
+                    ChassisJoystick(
+                        enabled = driveEnabled,
+                        padDiameter = padHeight - 6.dp,
+                        joyX = state.joyX,
+                        joyY = state.joyY,
+                        onVectorChange = onJoystickChange,
+                        onRelease = onStopHeld,
+                        onMultiTouchConflict = onMultiTouchConflict
+                    )
+                } else {
+                    ChassisDpad(
+                        enabled = driveEnabled,
+                        buttonSize = dpadButtonSize,
+                        activeDirection = state.activeDpad,
+                        onDirectionChange = onDpadChange,
+                        onStop = onStopHeld,
+                        onMultiTouchConflict = onMultiTouchConflict
+                    )
+                }
+            }
+        }
+
+        // 3. Compact Dual Speed Sliders with Step-Tick Haptic Feedback
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            LimitSliderBlock(
+                label = "线速上限",
+                value = state.maxV,
+                unit = "mm/s",
+                min = C50cProtocol.MIN_V,
+                max = C50cProtocol.MAX_V,
+                step = C50cProtocol.STEP_V,
+                onValueChange = onMaxVChange,
+                testTagName = "slider_max_v",
+                modifier = Modifier.weight(1f)
+            )
+            LimitSliderBlock(
+                label = "角速上限",
+                value = state.maxW,
+                unit = "mrad/s",
+                min = C50cProtocol.MIN_W,
+                max = C50cProtocol.MAX_W,
+                step = C50cProtocol.STEP_W,
+                onValueChange = onMaxWChange,
+                testTagName = "slider_max_w",
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiftDeckContent(
+    enabled: Boolean,
+    stopEnabled: Boolean,
+    activeLift: LiftDirection,
+    onLiftChange: (LiftDirection) -> Unit,
+    onLiftStop: () -> Unit,
+    onMultiTouchConflict: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("lift_control_strip"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -124,186 +539,111 @@ fun ControlDeckCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "底盘行走",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = if (state.canDrive) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        }
-                    ) {
-                        Text(
-                            text = if (state.canDrive) "可操控" else state.gateReasonText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (state.canDrive) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                semantic.warning
-                            },
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-
-                FilledTonalButton(
-                    onClick = { onToggleControlMode(!state.useJoystick) },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .height(34.dp)
-                        .testTag("control_mode_toggle_button")
-                ) {
                     Icon(
-                        imageVector = if (state.useJoystick) Icons.Rounded.OpenWith else Icons.Rounded.Gamepad,
+                        imageVector = Icons.Rounded.Height,
                         contentDescription = null,
-                        modifier = Modifier.size(15.dp)
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp)
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = if (state.useJoystick) "方向键" else "摇杆",
-                        style = MaterialTheme.typography.labelMedium
+                        text = "电动升降立柱",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = if (activeLift != LiftDirection.NONE) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    }
+                ) {
+                    Text(
+                        text = when (activeLift) {
+                            LiftDirection.UP -> "请求上升 · 开环无反馈"
+                            LiftDirection.DOWN -> "请求下降 · 开环无反馈"
+                            LiftDirection.NONE -> "开环控制 · 无高度回传"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (activeLift != LiftDirection.NONE) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                     )
                 }
             }
+        }
 
-            // Inline Target vs Measured Wheel Velocity Strip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                InlineSpeedCell(
-                    label = "目标指令",
-                    value = "${state.cmdVx} / ${state.cmdWz}",
-                    modifier = Modifier
-                        .weight(1.1f)
-                        .testTag("metric_cmd_v")
-                )
-                InlineSpeedCell(
-                    label = "左轮实测",
-                    value = if (state.feedbackFresh) "${state.leftWheelMms} mm/s" else "—",
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("metric_left_wheel")
-                )
-                InlineSpeedCell(
-                    label = "右轮实测",
-                    value = if (state.feedbackFresh) "${state.rightWheelMms} mm/s" else "—",
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("metric_right_wheel")
-                )
-            }
+        HoldActionButton(
+            label = if (activeLift == LiftDirection.UP) "正在请求上升..." else "按住上升",
+            icon = Icons.Rounded.ArrowUpward,
+            contentDesc = stringResource(R.string.cd_lift_up),
+            enabled = enabled,
+            active = activeLift == LiftDirection.UP,
+            onPress = { onLiftChange(LiftDirection.UP) },
+            onRelease = { onLiftChange(LiftDirection.NONE) },
+            onMultiTouchConflict = onMultiTouchConflict,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .testTag("lift_up_button")
+        )
 
-            // Control Surface (D-Pad or Virtual Joystick)
-            Box(
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            HoldActionButton(
+                label = if (activeLift == LiftDirection.DOWN) "正在请求下降..." else "按住下降",
+                icon = Icons.Rounded.ArrowDownward,
+                contentDesc = stringResource(R.string.cd_lift_down),
+                enabled = enabled,
+                active = activeLift == LiftDirection.DOWN,
+                onPress = { onLiftChange(LiftDirection.DOWN) },
+                onRelease = { onLiftChange(LiftDirection.NONE) },
+                onMultiTouchConflict = onMultiTouchConflict,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(216.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                AnimatedContent(
-                    targetState = state.useJoystick,
-                    transitionSpec = {
-                        if (state.reduceMotion) {
-                            fadeIn(snap()) togetherWith fadeOut(snap())
-                        } else {
-                            fadeIn(tween(150)) togetherWith fadeOut(tween(120))
-                        }
-                    },
-                    label = "control_surface"
-                ) { joystickMode ->
-                    if (joystickMode) {
-                        ChassisJoystick(
-                            enabled = driveEnabled,
-                            joyX = state.joyX,
-                            joyY = state.joyY,
-                            onVectorChange = onJoystickChange,
-                            onRelease = onStopHeld,
-                            onMultiTouchConflict = onMultiTouchConflict
-                        )
-                    } else {
-                        ChassisDpad(
-                            enabled = driveEnabled,
-                            activeDirection = state.activeDpad,
-                            onDirectionChange = onDpadChange,
-                            onStop = onStopHeld,
-                            onMultiTouchConflict = onMultiTouchConflict
-                        )
-                    }
-                }
-            }
-
-            // Velocity Limit Sliders
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                LimitSliderBlock(
-                    label = "线速上限",
-                    value = state.maxV,
-                    unit = "mm/s",
-                    min = C50cProtocol.MIN_V,
-                    max = C50cProtocol.MAX_V,
-                    step = C50cProtocol.STEP_V,
-                    onValueChange = onMaxVChange,
-                    testTagName = "slider_max_v",
-                    modifier = Modifier.weight(1f)
-                )
-                LimitSliderBlock(
-                    label = "角速上限",
-                    value = state.maxW,
-                    unit = "mrad/s",
-                    min = C50cProtocol.MIN_W,
-                    max = C50cProtocol.MAX_W,
-                    step = C50cProtocol.STEP_W,
-                    onValueChange = onMaxWChange,
-                    testTagName = "slider_max_w",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-            // 2. Lift Platform Control Strip (Open-loop tagged clearly)
-            LiftControlStrip(
-                enabled = liftEnabled,
-                stopEnabled = state.canDrive,
-                activeLift = state.activeLift,
-                onLiftChange = onLiftChange,
-                onLiftStop = onLiftStop,
-                onMultiTouchConflict = onMultiTouchConflict
+                    .weight(1.15f)
+                    .height(60.dp)
+                    .testTag("lift_down_button")
             )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-            // 3. Damiao Gimbal Single-Step Jog Strip (Degrees primary, concise state)
-            DamiaoControlStrip(
-                state = state,
-                onDamiaoJog = onDamiaoJog,
-                onMultiTouchConflict = onMultiTouchConflict
+            InstantBrakeButton(
+                label = "立即刹停",
+                contentDesc = stringResource(R.string.cd_lift_stop),
+                enabled = stopEnabled,
+                onStop = onLiftStop,
+                modifier = Modifier
+                    .weight(0.85f)
+                    .height(60.dp)
+                    .testTag("lift_stop_button")
             )
         }
     }
 }
 
 @Composable
-private fun InlineSpeedCell(
+private fun InlineSpeedGaugeCell(
     label: String,
     value: String,
+    signedFraction: Float,
+    barColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val tickColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(11.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
                 text = label,
@@ -318,249 +658,43 @@ private fun InlineSpeedCell(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-        }
-    }
-}
-
-@Composable
-private fun LiftControlStrip(
-    enabled: Boolean,
-    stopEnabled: Boolean,
-    activeLift: LiftDirection,
-    onLiftChange: (LiftDirection) -> Unit,
-    onLiftStop: () -> Unit,
-    onMultiTouchConflict: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("lift_control_strip"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // 3dp bidirectional zero-center micro bar
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Height,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(17.dp)
-                )
-                Text(
-                    text = "升降立柱",
-                    style = MaterialTheme.typography.titleSmall
-                )
-            }
-            Surface(
-                shape = CircleShape,
-                color = if (activeLift != LiftDirection.NONE) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
+                val r = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(color = trackColor, size = size, cornerRadius = r)
+                val clamped = signedFraction.coerceIn(-1f, 1f)
+                val half = size.width / 2f
+                val w = abs(clamped) * half
+                if (w > 0.5f) {
+                    val left = if (clamped < 0f) half - w else half
+                    drawRoundRect(
+                        color = barColor,
+                        topLeft = Offset(left, 0f),
+                        size = Size(w, size.height),
+                        cornerRadius = r
+                    )
                 }
-            ) {
-                Text(
-                    text = when (activeLift) {
-                        LiftDirection.UP -> "请求上升 · 无位置反馈"
-                        LiftDirection.DOWN -> "请求下降 · 无位置反馈"
-                        LiftDirection.NONE -> "无位置反馈"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (activeLift != LiftDirection.NONE) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                drawLine(
+                    color = tickColor,
+                    start = Offset(half, -0.5f),
+                    end = Offset(half, size.height + 0.5f),
+                    strokeWidth = 1.5f
                 )
             }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            HoldActionButton(
-                label = "升",
-                icon = Icons.Rounded.ArrowUpward,
-                contentDesc = stringResource(R.string.cd_lift_up),
-                enabled = enabled,
-                active = activeLift == LiftDirection.UP,
-                onPress = { onLiftChange(LiftDirection.UP) },
-                onRelease = { onLiftChange(LiftDirection.NONE) },
-                onMultiTouchConflict = onMultiTouchConflict,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-                    .testTag("lift_up_button")
-            )
-            HoldActionButton(
-                label = "降",
-                icon = Icons.Rounded.ArrowDownward,
-                contentDesc = stringResource(R.string.cd_lift_down),
-                enabled = enabled,
-                active = activeLift == LiftDirection.DOWN,
-                onPress = { onLiftChange(LiftDirection.DOWN) },
-                onRelease = { onLiftChange(LiftDirection.NONE) },
-                onMultiTouchConflict = onMultiTouchConflict,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-                    .testTag("lift_down_button")
-            )
-            InstantBrakeButton(
-                label = "停",
-                contentDesc = stringResource(R.string.cd_lift_stop),
-                enabled = stopEnabled,
-                onStop = onLiftStop,
-                modifier = Modifier
-                    .weight(0.85f)
-                    .height(50.dp)
-                    .testTag("lift_stop_button")
-            )
-        }
-    }
-}
-
-@Composable
-private fun DamiaoControlStrip(
-    state: ChassisUiState,
-    onDamiaoJog: (Int) -> Unit,
-    onMultiTouchConflict: () -> Unit
-) {
-    val semantic = LocalSemanticStatusColors.current
-    val dotColor by animateColorAsState(
-        targetValue = when {
-            state.damiaoValid -> semantic.online
-            state.damiaoFresh -> semantic.warning
-            else -> MaterialTheme.colorScheme.outline
-        },
-        label = "damiao_dot"
-    )
-    val canTagText = when {
-        !state.connected -> "未连接"
-        !state.damiaoFresh -> "回包过期"
-        state.damiaoValid -> "CAN 实时"
-        else -> "待回包"
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("damiao_can_status_strip"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Text(
-                    text = "达妙云台",
-                    style = MaterialTheme.typography.titleSmall
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(dotColor)
-                        )
-                        Text(
-                            text = canTagText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "按住单步",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 2.dp)
-                )
-                Text(
-                    text = state.damiaoAngleText,
-                    style = TelemetryNumberMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (state.damiaoValid) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val negActive = state.activeDamiaoJog == -1
-            val posActive = state.activeDamiaoJog == 1
-
-            HoldActionButton(
-                label = if (negActive) "已请求 -2.9°" else "反向 -2.9°",
-                icon = Icons.Rounded.RotateLeft,
-                contentDesc = "按住反向单步点动约 2.9 度，松开可再次点动",
-                enabled = state.canJogDamiao || negActive,
-                active = negActive,
-                onPress = { onDamiaoJog(-1) },
-                onRelease = { onDamiaoJog(0) },
-                onMultiTouchConflict = onMultiTouchConflict,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-                    .testTag("damiao_jog_neg_button")
-            )
-            HoldActionButton(
-                label = if (posActive) "已请求 +2.9°" else "正向 +2.9°",
-                icon = Icons.Rounded.RotateRight,
-                contentDesc = "按住正向单步点动约 2.9 度，松开可再次点动",
-                enabled = state.canJogDamiao || posActive,
-                active = posActive,
-                onPress = { onDamiaoJog(1) },
-                onRelease = { onDamiaoJog(0) },
-                onMultiTouchConflict = onMultiTouchConflict,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-                    .testTag("damiao_jog_pos_button")
-            )
         }
     }
 }
 
 /**
- * Momentary hold button with immediate haptic feedback, press highlight,
- * out-of-bounds slide-out cancellation, and multi-touch conflict reset.
+ * Shared momentary hold button with 0.96x spring press tactile scale (non-layout-shifting),
+ * immediate haptic tick, out-of-bounds slide-out cancel, and multi-touch conflict reset.
  */
 @Composable
-private fun HoldActionButton(
+internal fun HoldActionButton(
     label: String,
     icon: ImageVector,
     contentDesc: String,
@@ -572,13 +706,21 @@ private fun HoldActionButton(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    var pressedLocal by remember { mutableStateOf(false) }
+    val isPressed = active || pressedLocal
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.965f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "hold_scale"
+    )
     val bgColor by animateColorAsState(
         targetValue = when {
             active -> MaterialTheme.colorScheme.primary
             enabled -> MaterialTheme.colorScheme.surfaceContainerLowest
             else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
         },
-        animationSpec = tween(80),
+        animationSpec = tween(75),
         label = "hold_bg"
     )
     val fgColor by animateColorAsState(
@@ -587,7 +729,7 @@ private fun HoldActionButton(
             enabled -> MaterialTheme.colorScheme.onSurface
             else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
         },
-        animationSpec = tween(80),
+        animationSpec = tween(75),
         label = "hold_fg"
     )
 
@@ -604,12 +746,17 @@ private fun HoldActionButton(
         ),
         tonalElevation = if (active) 3.dp else 0.dp,
         modifier = modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .semantics { contentDescription = contentDesc }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
+                    pressedLocal = true
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onPress()
                     val slopPx = 14.dp.toPx()
@@ -631,6 +778,7 @@ private fun HoldActionButton(
                             change.consume()
                         }
                     } finally {
+                        pressedLocal = false
                         onRelease()
                     }
                 }
@@ -639,7 +787,7 @@ private fun HoldActionButton(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -647,12 +795,13 @@ private fun HoldActionButton(
                 imageVector = icon,
                 contentDescription = null,
                 tint = fgColor,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(19.dp)
             )
-            Spacer(modifier = Modifier.width(5.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
                 color = fgColor,
                 maxLines = 1
             )
@@ -669,13 +818,19 @@ private fun InstantBrakeButton(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.96f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "brake_scale"
+    )
     val bgColor = if (enabled) {
-        MaterialTheme.colorScheme.secondaryContainer
+        MaterialTheme.colorScheme.errorContainer
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
     }
     val fgColor = if (enabled) {
-        MaterialTheme.colorScheme.onSecondaryContainer
+        MaterialTheme.colorScheme.onErrorContainer
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     }
@@ -684,19 +839,28 @@ private fun InstantBrakeButton(
         shape = RoundedCornerShape(14.dp),
         color = bgColor,
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .semantics { contentDescription = contentDesc }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
+                    pressed = true
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onStop()
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                        if (change == null || !change.pressed) break
-                        change.consume()
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed) break
+                            change.consume()
+                        }
+                    } finally {
+                        pressed = false
                     }
                 }
             }
@@ -710,12 +874,13 @@ private fun InstantBrakeButton(
                 imageVector = Icons.Rounded.Stop,
                 contentDescription = null,
                 tint = fgColor,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(18.dp)
             )
-            Spacer(modifier = Modifier.width(3.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
                 color = fgColor
             )
         }
@@ -725,13 +890,13 @@ private fun InstantBrakeButton(
 @Composable
 private fun ChassisDpad(
     enabled: Boolean,
+    buttonSize: Dp,
     activeDirection: DpadDirection,
     onDirectionChange: (DpadDirection) -> Unit,
     onStop: () -> Unit,
     onMultiTouchConflict: () -> Unit
 ) {
-    val gap = 8.dp
-    val buttonSize = 66.dp
+    val gap = 7.dp
 
     Column(
         verticalArrangement = Arrangement.spacedBy(gap),
@@ -818,6 +983,11 @@ private fun DpadHoldButton(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val scale by animateFloatAsState(
+        targetValue = if (active && enabled) 0.94f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "dpad_scale"
+    )
     val containerColor by animateColorAsState(
         targetValue = when {
             active -> MaterialTheme.colorScheme.primary
@@ -838,7 +1008,7 @@ private fun DpadHoldButton(
     )
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = containerColor,
         border = BorderStroke(
             width = if (active) 2.dp else 1.dp,
@@ -850,6 +1020,10 @@ private fun DpadHoldButton(
         ),
         tonalElevation = if (active) 4.dp else 1.dp,
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .semantics { contentDescription = contentDesc }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
@@ -887,7 +1061,7 @@ private fun DpadHoldButton(
                 imageVector = icon,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier.size(32.dp)
             )
         }
     }
@@ -900,23 +1074,38 @@ private fun DpadStopButton(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.93f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "dpad_stop_scale"
+    )
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.error,
         tonalElevation = 3.dp,
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .semantics { contentDescription = contentDesc }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
+                    pressed = true
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onStop()
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                        if (change == null || !change.pressed) break
-                        change.consume()
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed) break
+                            change.consume()
+                        }
+                    } finally {
+                        pressed = false
                     }
                 }
             }
@@ -926,7 +1115,7 @@ private fun DpadStopButton(
                 imageVector = Icons.Rounded.Stop,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onError,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(26.dp)
             )
         }
     }
@@ -935,6 +1124,7 @@ private fun DpadStopButton(
 @Composable
 private fun ChassisJoystick(
     enabled: Boolean,
+    padDiameter: Dp,
     joyX: Float,
     joyY: Float,
     onVectorChange: (Float, Float) -> Unit,
@@ -953,7 +1143,7 @@ private fun ChassisJoystick(
 
     Box(
         modifier = Modifier
-            .size(210.dp)
+            .size(padDiameter)
             .semantics { contentDescription = joystickDesc }
             .testTag("joystick_pad")
             .pointerInput(enabled) {
@@ -1000,7 +1190,7 @@ private fun ChassisJoystick(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val outerRadius = size.minDimension / 2f - 4.dp.toPx()
-            val knobRadius = 31.dp.toPx()
+            val knobRadius = 29.dp.toPx()
             val maxTravel = (outerRadius - knobRadius * 0.85f).coerceAtLeast(1f)
 
             drawCircle(
@@ -1086,6 +1276,7 @@ private fun LimitSliderBlock(
     testTagName: String,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
     val stepsCount = ((max - min) / step - 1).coerceAtLeast(0)
     Column(modifier = modifier) {
         Row(
@@ -1115,13 +1306,17 @@ private fun LimitSliderBlock(
         Slider(
             value = value.toFloat(),
             onValueChange = { raw ->
-                val snapped = ((raw - min) / step).roundToInt() * step + min
-                onValueChange(snapped.coerceIn(min, max))
+                val snapped = (((raw - min) / step).roundToInt() * step + min).coerceIn(min, max)
+                if (snapped != value) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onValueChange(snapped)
+                }
             },
             valueRange = min.toFloat()..max.toFloat(),
             steps = stepsCount,
             modifier = Modifier
                 .fillMaxWidth()
+                .height(32.dp)
                 .testTag(testTagName)
         )
     }

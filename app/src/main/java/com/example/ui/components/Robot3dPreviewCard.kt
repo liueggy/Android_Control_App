@@ -14,13 +14,13 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.TextureView
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,12 +37,11 @@ import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.ViewInAr
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,48 +61,44 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.protocol.C50cProtocol
 import com.example.ui.theme.LocalSemanticStatusColors
+import com.example.ui.theme.TelemetryNumberSmall
 import com.example.viewmodel.ChassisUiState
 import com.example.viewmodel.LiftDirection
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 private const val DEFAULT_AZIMUTH_DEG = 216f
-private const val DEFAULT_ELEVATION_DEG = 23f
-private const val DEFAULT_DISTANCE_MM = 1660f
+private const val DEFAULT_ELEVATION_DEG = 24f
+private const val DEFAULT_DISTANCE_MM = 1640f
 
 @Composable
 fun Robot3dPreviewCard(
     state: ChassisUiState,
     onToggleVisible: (Boolean) -> Unit,
-    viewportHeight: Dp = 206.dp,
+    fillAvailableHeight: Boolean = false,
+    viewportHeight: Dp = 200.dp,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val isInspection = LocalInspectionMode.current
+    val isDark = isSystemInDarkTheme()
     val semantic = LocalSemanticStatusColors.current
     val systemAnimationsDisabled = remember(context) { isSystemReduceMotionEnabled(context) }
     val effectiveReduceMotion = state.reduceMotion || systemAnimationsDisabled
 
-    val viewportBg = MaterialTheme.colorScheme.surfaceContainerLow
+    // Recessed studio backdrop with crisp contrast against brushed silver aluminum in both themes
+    val studioBackdrop = if (isDark) Color(0xFF12191C) else Color(0xFFDCE6E9)
+    val hudPillBg = if (isDark) {
+        Color(0xFF0A1012).copy(alpha = 0.72f)
+    } else {
+        Color(0xFF152024).copy(alpha = 0.72f)
+    }
+    val hudTextPrimary = Color(0xFFF1F7F9)
+
     val isStale = state.connected && !state.feedbackFresh
-
-    val badgeText = when {
-        !state.connected -> "静态预览"
-        isStale -> "反馈已过期"
-        state.activeLift == LiftDirection.UP -> "升降指令 ↑（无位置反馈）"
-        state.activeLift == LiftDirection.DOWN -> "升降指令 ↓（无位置反馈）"
-        state.damiaoValid -> "云台 ${state.damiaoAngleText}"
-        else -> "实测联动"
-    }
-
-    val badgeColor = when {
-        !state.connected -> MaterialTheme.colorScheme.onSurfaceVariant
-        isStale -> semantic.warning
-        state.feedbackFresh -> semantic.online
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
 
     val controller = remember { RobotGlController() }
 
@@ -121,37 +116,28 @@ fun Robot3dPreviewCard(
             rightWheelMms = if (state.feedbackFresh) state.rawRightWheelMms else 0f,
             damiaoValid = state.damiaoValid && state.damiaoFresh,
             damiaoAngleRad = state.damiaoAngleRad,
+            damiaoGoalRad = state.damiaoActiveGoalRad,
             liftDirection = state.activeLift,
             reduceMotion = effectiveReduceMotion,
-            bgR = viewportBg.red,
-            bgG = viewportBg.green,
-            bgB = viewportBg.blue
+            bgR = studioBackdrop.red,
+            bgG = studioBackdrop.green,
+            bgB = studioBackdrop.blue
         )
     }
 
-    OutlinedCard(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("robot_3d_preview_card"),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-        ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isStale) {
-                semantic.warning.copy(alpha = 0.55f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-            }
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+    if (!state.show3dPreview) {
+        Surface(
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("robot_3d_preview_card"),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -166,160 +152,208 @@ fun Robot3dPreviewCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "三维机身",
-                        style = MaterialTheme.typography.titleSmall
+                        text = "三维实车视图已收起",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(badgeColor)
-                            )
-                            Text(
-                                text = badgeText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isStale) semantic.warning else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                }
+                FilledTonalButton(
+                    onClick = { onToggleVisible(true) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .height(38.dp)
+                        .testTag("toggle_3d_preview_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("展开模型", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+        return
+    }
+
+    val boxModifier = if (fillAvailableHeight) {
+        modifier.fillMaxSize()
+    } else {
+        modifier
+            .fillMaxWidth()
+            .height(viewportHeight)
+    }
+
+    Surface(
+        modifier = boxModifier.testTag("robot_3d_preview_card"),
+        shape = RoundedCornerShape(20.dp),
+        color = studioBackdrop,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isStale) {
+                semantic.warning.copy(alpha = 0.7f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            }
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(20.dp))
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = { controller.resetCamera() }
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        controller.orbitBy(
+                            deltaAzimuthDeg = -dragAmount.x * 0.36f,
+                            deltaElevationDeg = dragAmount.y * 0.24f
+                        )
                     }
                 }
+                .testTag("robot_3d_viewport")
+        ) {
+            if (!isInspection) {
+                AndroidView(
+                    factory = { ctx ->
+                        TextureView(ctx).apply {
+                            isOpaque = true
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(
+                                    surface: SurfaceTexture,
+                                    width: Int,
+                                    height: Int
+                                ) {
+                                    controller.attachSurface(ctx.applicationContext, surface, width, height)
+                                }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (state.show3dPreview) {
-                        IconButton(
-                            onClick = { controller.resetCamera() },
-                            modifier = Modifier
-                                .size(32.dp)
-                                .testTag("reset_3d_camera_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CenterFocusStrong,
-                                contentDescription = "复位视角",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
-                            )
+                                override fun onSurfaceTextureSizeChanged(
+                                    surface: SurfaceTexture,
+                                    width: Int,
+                                    height: Int
+                                ) {
+                                    controller.resizeSurface(width, height)
+                                }
+
+                                override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                                    controller.detachSurface()
+                                    return true
+                                }
+
+                                override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+                            }
                         }
-                    }
-                    FilledTonalButton(
-                        onClick = { onToggleVisible(!state.show3dPreview) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        shape = RoundedCornerShape(10.dp),
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Top-Left HUD: Live joint telemetry summary
+            val statusDotColor = when {
+                !state.connected -> Color(0xFF94A3B8)
+                isStale -> Color(0xFFFBBF24)
+                else -> Color(0xFF4ADE80)
+            }
+            val hudStatusLabel = when {
+                !state.connected -> "三维预览"
+                isStale -> "反馈已过期"
+                state.damiaoTaskLabel != null -> state.damiaoTaskLabel
+                state.activeLift == LiftDirection.UP -> "升降指令 ↑（开环）"
+                state.activeLift == LiftDirection.DOWN -> "升降指令 ↓（开环）"
+                state.damiaoValid -> "云台 ${state.damiaoAngleText}"
+                else -> "轮速实时联动"
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = hudPillBg,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
                         modifier = Modifier
-                            .height(30.dp)
-                            .testTag("toggle_3d_preview_button")
-                    ) {
-                        Icon(
-                            imageVector = if (state.show3dPreview) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Text(
-                            text = if (state.show3dPreview) "收起" else "展开",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(statusDotColor)
+                    )
+                    Text(
+                        text = hudStatusLabel,
+                        style = TelemetryNumberSmall,
+                        color = if (isStale) Color(0xFFFDE68A) else hudTextPrimary
+                    )
                 }
             }
 
-            AnimatedVisibility(visible = state.show3dPreview) {
-                Box(
+            // Top-Right HUD: 48dp accessible Reset View & Collapse buttons
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { controller.resetCamera() },
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = hudPillBg,
+                        contentColor = hudTextPrimary
+                    ),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(viewportHeight)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(viewportBg)
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                controller.orbitBy(
-                                    deltaAzimuthDeg = -dragAmount.x * 0.35f,
-                                    deltaElevationDeg = dragAmount.y * 0.25f
-                                )
-                            }
-                        }
-                        .testTag("robot_3d_viewport")
+                        .size(48.dp)
+                        .padding(5.dp)
+                        .testTag("reset_3d_camera_button")
                 ) {
-                    if (!isInspection) {
-                        AndroidView(
-                            factory = { ctx ->
-                                TextureView(ctx).apply {
-                                    isOpaque = true
-                                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                        override fun onSurfaceTextureAvailable(
-                                            surface: SurfaceTexture,
-                                            width: Int,
-                                            height: Int
-                                        ) {
-                                            controller.attachSurface(ctx.applicationContext, surface, width, height)
-                                        }
-
-                                        override fun onSurfaceTextureSizeChanged(
-                                            surface: SurfaceTexture,
-                                            width: Int,
-                                            height: Int
-                                        ) {
-                                            controller.resizeSurface(width, height)
-                                        }
-
-                                        override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                                            controller.detachSurface()
-                                            return true
-                                        }
-
-                                        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-
-                    // Bottom-left forward indicator pill
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color.Black.copy(alpha = 0.36f),
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp)
-                    ) {
-                        Text(
-                            text = "车头：主动轮方向 · 拖动旋转",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.88f),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-
-                    if (isStale) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(8.dp)
-                        ) {
-                            Text(
-                                text = "反馈已过期 · 动画已冻结",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.CenterFocusStrong,
+                        contentDescription = "复位视角",
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
+
+                IconButton(
+                    onClick = { onToggleVisible(false) },
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = hudPillBg,
+                        contentColor = hudTextPrimary
+                    ),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .padding(5.dp)
+                        .testTag("toggle_3d_preview_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandLess,
+                        contentDescription = "收起三维视图",
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            // Bottom-Left HUD: Forward cue & gesture hint
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = hudPillBg,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = "车头：主动轮箭头 · 拖动旋转 / 双击复位",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = hudTextPrimary.copy(alpha = 0.88f),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
             }
         }
     }
@@ -341,11 +375,6 @@ private fun isSystemReduceMotionEnabled(context: Context): Boolean {
     }
 }
 
-/**
- * Dedicated OpenGL ES 2.0 render controller driving a TextureView SurfaceTexture.
- * Zero external dependencies, hardware depth test, sleeps at 0% CPU when idle,
- * and never touches BLE I/O threads.
- */
 private class RobotGlController {
     private val lock = Object()
 
@@ -361,12 +390,13 @@ private class RobotGlController {
     private var rightWheelMms: Float = 0f
     private var damiaoValid: Boolean = false
     private var targetGimbalRad: Float = 0f
+    private var activeGoalRad: Float? = null
     private var liftDirection: LiftDirection = LiftDirection.NONE
     private var reduceMotion: Boolean = false
 
-    private var bgR: Float = 0.95f
-    private var bgG: Float = 0.96f
-    private var bgB: Float = 0.97f
+    private var bgR: Float = 0.86f
+    private var bgG: Float = 0.90f
+    private var bgB: Float = 0.91f
 
     private var dirty: Boolean = true
 
@@ -405,7 +435,7 @@ private class RobotGlController {
     fun orbitBy(deltaAzimuthDeg: Float, deltaElevationDeg: Float) {
         synchronized(lock) {
             azimuthDeg = (azimuthDeg + deltaAzimuthDeg) % 360f
-            elevationDeg = (elevationDeg + deltaElevationDeg).coerceIn(2f, 68f)
+            elevationDeg = (elevationDeg + deltaElevationDeg).coerceIn(4f, 68f)
             dirty = true
             lock.notifyAll()
         }
@@ -428,6 +458,7 @@ private class RobotGlController {
         rightWheelMms: Float,
         damiaoValid: Boolean,
         damiaoAngleRad: Float,
+        damiaoGoalRad: Float?,
         liftDirection: LiftDirection,
         reduceMotion: Boolean,
         bgR: Float,
@@ -435,6 +466,10 @@ private class RobotGlController {
         bgB: Float
     ) {
         synchronized(lock) {
+            val goalChanged = (this.activeGoalRad == null) != (damiaoGoalRad == null) ||
+                (this.activeGoalRad != null && damiaoGoalRad != null &&
+                    abs(this.activeGoalRad!! - damiaoGoalRad) > 0.001f)
+
             val changed =
                 this.connected != connected ||
                     this.feedbackFresh != feedbackFresh ||
@@ -442,6 +477,7 @@ private class RobotGlController {
                     abs(this.rightWheelMms - rightWheelMms) > 0.5f ||
                     this.damiaoValid != damiaoValid ||
                     (damiaoValid && abs(this.targetGimbalRad - damiaoAngleRad) > 0.0005f) ||
+                    goalChanged ||
                     this.liftDirection != liftDirection ||
                     this.reduceMotion != reduceMotion ||
                     abs(this.bgR - bgR) > 0.005f ||
@@ -456,6 +492,7 @@ private class RobotGlController {
             if (damiaoValid && damiaoAngleRad.isFinite()) {
                 this.targetGimbalRad = damiaoAngleRad
             }
+            this.activeGoalRad = damiaoGoalRad
             this.liftDirection = liftDirection
             this.reduceMotion = reduceMotion
             this.bgR = bgR
@@ -489,12 +526,12 @@ private class RobotGlController {
         private var aColorLoc = -1
         private var uMvpLoc = -1
         private var uModelLoc = -1
+        private var uViewDirLoc = -1
         private var uStaleMixLoc = -1
         private var uTintBoostLoc = -1
 
         private val gpuBuffers = ArrayList<GpuChunk>()
 
-        // Animated joint display states (pure display layer, never fed back to control!)
         private var leftDriveAngleDeg = 0f
         private var rightDriveAngleDeg = 0f
         private var leftOmniAngleDeg = 0f
@@ -538,6 +575,7 @@ private class RobotGlController {
                     val snapRightV: Float
                     val snapDmValid: Boolean
                     val snapTargetGimbal: Float
+                    val snapGoalRad: Float?
                     val snapLift: LiftDirection
                     val snapReduce: Boolean
                     val snapBgR: Float
@@ -571,6 +609,7 @@ private class RobotGlController {
                         snapRightV = rightWheelMms
                         snapDmValid = damiaoValid
                         snapTargetGimbal = targetGimbalRad
+                        snapGoalRad = activeGoalRad
                         snapLift = liftDirection
                         snapReduce = reduceMotion
                         snapBgR = bgR
@@ -600,6 +639,7 @@ private class RobotGlController {
                         distMm = snapDist,
                         connected = snapConn,
                         feedbackFresh = snapFresh,
+                        goalRad = snapGoalRad,
                         liftDir = snapLift,
                         clearR = snapBgR,
                         clearG = snapBgG,
@@ -608,7 +648,6 @@ private class RobotGlController {
 
                     EGL14.eglSwapBuffers(eglDisplay, eglSurface)
 
-                    // Cap active animation loop cleanly around 60fps
                     val elapsedMs = (SystemClock.elapsedRealtimeNanos() - nowNs) / 1_000_000L
                     val sleepMs = (16L - elapsedMs).coerceAtLeast(1L)
                     synchronized(lock) {
@@ -618,7 +657,7 @@ private class RobotGlController {
                     }
                 }
             } catch (_: Throwable) {
-                // Keep UI unaffected if an OEM GPU driver fails EGL surface teardown.
+                // Keep UI resilient if an OEM GPU driver fails surface teardown.
             } finally {
                 releaseGlResources()
             }
@@ -635,7 +674,6 @@ private class RobotGlController {
             liftDir: LiftDirection,
             reduceMotion: Boolean
         ) {
-            // 1. Wheels: driven strictly by fresh measured encoder velocities (forward = -X -> dTheta = -v / R)
             if (connected && feedbackFresh && !reduceMotion && dtSec > 0f) {
                 val radToDegFactor = (180.0 / Math.PI).toFloat()
                 if (abs(leftV) > 1.5f) {
@@ -656,7 +694,6 @@ private class RobotGlController {
                 }
             }
 
-            // 2. Damiao gimbal: driven strictly by fresh valid CAN angle feedback (~150ms time constant)
             if (connected && dmValid) {
                 if (!hasInitializedGimbal || reduceMotion || dtSec <= 0f) {
                     displayGimbalRad = targetGimbal
@@ -671,7 +708,6 @@ private class RobotGlController {
                 }
             }
 
-            // 3. Lift direction cue pulse (pure directional chevron oscillation, no fake height accumulation)
             if (connected && feedbackFresh && liftDir != LiftDirection.NONE && !reduceMotion) {
                 liftPulsePhaseRad = ((liftPulsePhaseRad + dtSec * 6.5f) % (Math.PI * 2.0)).toFloat()
             } else {
@@ -692,6 +728,7 @@ private class RobotGlController {
             distMm: Float,
             connected: Boolean,
             feedbackFresh: Boolean,
+            goalRad: Float?,
             liftDir: LiftDirection,
             clearR: Float,
             clearG: Float,
@@ -711,9 +748,12 @@ private class RobotGlController {
             val targetZ = 470f
             val elevRad = Math.toRadians(elevDeg.toDouble())
             val azimRad = Math.toRadians(azimDeg.toDouble())
-            val eyeX = targetX + (distMm * cos(elevRad) * cos(azimRad)).toFloat()
-            val eyeY = targetY + (distMm * cos(elevRad) * sin(azimRad)).toFloat()
-            val eyeZ = targetZ + (distMm * sin(elevRad)).toFloat()
+            val dx = (distMm * cos(elevRad) * cos(azimRad)).toFloat()
+            val dy = (distMm * cos(elevRad) * sin(azimRad)).toFloat()
+            val dz = (distMm * sin(elevRad)).toFloat()
+            val eyeX = targetX + dx
+            val eyeY = targetY + dy
+            val eyeZ = targetZ + dz
 
             Matrix.setLookAtM(
                 viewMatrix, 0,
@@ -725,14 +765,17 @@ private class RobotGlController {
 
             GLES20.glUseProgram(programId)
 
+            val invLen = 1f / sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-4f)
+            GLES20.glUniform3f(uViewDirLoc, dx * invLen, dy * invLen, dz * invLen)
+
             val staleMix = when {
-                connected && !feedbackFresh -> 0.58f
-                !connected -> 0.16f
+                connected && !feedbackFresh -> 0.62f
+                !connected -> 0.12f
                 else -> 0f
             }
             GLES20.glUniform1f(uStaleMixLoc, staleMix)
 
-            // Pass 1: Opaque geometry with depth writes ON
+            // Pass 1: Opaque CAD geometry with depth writes ON
             GLES20.glEnable(GLES20.GL_DEPTH_TEST)
             GLES20.glDepthMask(true)
             GLES20.glDisable(GLES20.GL_BLEND)
@@ -740,18 +783,12 @@ private class RobotGlController {
             GLES20.glCullFace(GLES20.GL_BACK)
 
             for (chunk in gpuBuffers) {
-                if (chunk.partId == RobotPartIds.BASE_TRANSLUCENT ||
-                    chunk.partId == RobotPartIds.FLOOR_GUIDE ||
-                    chunk.partId == RobotPartIds.LIFT_ARROW_UP ||
-                    chunk.partId == RobotPartIds.LIFT_ARROW_DOWN
-                ) {
-                    continue
-                }
+                if (chunk.partId >= RobotPartIds.BASE_TRANSLUCENT) continue
                 buildPartModelMatrix(chunk)
                 val tintBoost = if (chunk.partId == RobotPartIds.LIFT_OPAQUE &&
                     connected && feedbackFresh && liftDir != LiftDirection.NONE
                 ) {
-                    0.08f
+                    0.07f
                 } else {
                     0f
                 }
@@ -759,7 +796,7 @@ private class RobotGlController {
                 drawChunk(chunk)
             }
 
-            // Pass 2: Translucent floor guide, smoked acrylic doors, and open-loop lift direction arrows
+            // Pass 2: Ground contact shadow, floor dial, wheel phase markers, gimbal compass & translucent acrylic
             GLES20.glEnable(GLES20.GL_BLEND)
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             GLES20.glDepthMask(false)
@@ -768,9 +805,44 @@ private class RobotGlController {
 
             for (chunk in gpuBuffers) {
                 when (chunk.partId) {
-                    RobotPartIds.FLOOR_GUIDE, RobotPartIds.BASE_TRANSLUCENT -> {
+                    RobotPartIds.FLOOR_SHADOW,
+                    RobotPartIds.FLOOR_GUIDE,
+                    RobotPartIds.GIMBAL_COMPASS_RING,
+                    RobotPartIds.BASE_TRANSLUCENT -> {
                         Matrix.setIdentityM(modelMatrix, 0)
                         drawChunk(chunk)
+                    }
+                    RobotPartIds.WHEEL_MARKER_DRIVE_LEFT -> {
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        rotateAroundPivot(chunk.pivotX, chunk.pivotY, chunk.pivotZ, leftDriveAngleDeg, 0f, 1f, 0f)
+                        GLES20.glUniform1f(uTintBoostLoc, 0.14f)
+                        drawChunk(chunk)
+                        GLES20.glUniform1f(uTintBoostLoc, 0f)
+                    }
+                    RobotPartIds.WHEEL_MARKER_DRIVE_RIGHT -> {
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        rotateAroundPivot(chunk.pivotX, chunk.pivotY, chunk.pivotZ, rightDriveAngleDeg, 0f, 1f, 0f)
+                        GLES20.glUniform1f(uTintBoostLoc, 0.14f)
+                        drawChunk(chunk)
+                        GLES20.glUniform1f(uTintBoostLoc, 0f)
+                    }
+                    RobotPartIds.GIMBAL_HEADING_NEEDLE -> {
+                        Matrix.setIdentityM(modelMatrix, 0)
+                        val deg = C50cProtocol.radToDeg(displayGimbalRad)
+                        rotateAroundPivot(chunk.pivotX, chunk.pivotY, chunk.pivotZ, deg, 0f, 0f, 1f)
+                        GLES20.glUniform1f(uTintBoostLoc, 0.18f)
+                        drawChunk(chunk)
+                        GLES20.glUniform1f(uTintBoostLoc, 0f)
+                    }
+                    RobotPartIds.GIMBAL_TARGET_MARKER -> {
+                        if (goalRad != null) {
+                            Matrix.setIdentityM(modelMatrix, 0)
+                            val goalDeg = C50cProtocol.radToDeg(goalRad)
+                            rotateAroundPivot(chunk.pivotX, chunk.pivotY, chunk.pivotZ, goalDeg, 0f, 0f, 1f)
+                            GLES20.glUniform1f(uTintBoostLoc, 0.20f)
+                            drawChunk(chunk)
+                            GLES20.glUniform1f(uTintBoostLoc, 0f)
+                        }
                     }
                     RobotPartIds.LIFT_ARROW_UP -> {
                         if (connected && feedbackFresh && liftDir == LiftDirection.UP) {
@@ -856,7 +928,18 @@ private class RobotGlController {
             val version = IntArray(2)
             if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) return false
 
-            val attribList = intArrayOf(
+            val msaaAttribs = intArrayOf(
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_DEPTH_SIZE, 16,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_SAMPLE_BUFFERS, 1,
+                EGL14.EGL_SAMPLES, 4,
+                EGL14.EGL_NONE
+            )
+            val fallbackAttribs = intArrayOf(
                 EGL14.EGL_RED_SIZE, 8,
                 EGL14.EGL_GREEN_SIZE, 8,
                 EGL14.EGL_BLUE_SIZE, 8,
@@ -865,12 +948,17 @@ private class RobotGlController {
                 EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
                 EGL14.EGL_NONE
             )
+
             val configs = arrayOfNulls<EGLConfig>(1)
             val numConfigs = IntArray(1)
-            if (!EGL14.eglChooseConfig(eglDisplay, attribList, 0, configs, 0, 1, numConfigs, 0) ||
-                numConfigs[0] <= 0
-            ) {
-                return false
+            val hasMsaa = EGL14.eglChooseConfig(eglDisplay, msaaAttribs, 0, configs, 0, 1, numConfigs, 0) &&
+                numConfigs[0] > 0 && configs[0] != null
+            if (!hasMsaa) {
+                if (!EGL14.eglChooseConfig(eglDisplay, fallbackAttribs, 0, configs, 0, 1, numConfigs, 0) ||
+                    numConfigs[0] <= 0
+                ) {
+                    return false
+                }
             }
             val config = configs[0] ?: return false
 
@@ -895,6 +983,7 @@ private class RobotGlController {
             aColorLoc = GLES20.glGetAttribLocation(programId, "aColor")
             uMvpLoc = GLES20.glGetUniformLocation(programId, "uMvp")
             uModelLoc = GLES20.glGetUniformLocation(programId, "uModel")
+            uViewDirLoc = GLES20.glGetUniformLocation(programId, "uViewDir")
             uStaleMixLoc = GLES20.glGetUniformLocation(programId, "uStaleMix")
             uTintBoostLoc = GLES20.glGetUniformLocation(programId, "uTintBoost")
 
@@ -1002,21 +1091,28 @@ private class RobotGlController {
 
         private const val FRAGMENT_SHADER = """
             precision mediump float;
+            uniform vec3 uViewDir;
             uniform float uStaleMix;
             uniform float uTintBoost;
             varying vec3 vNormal;
             varying vec4 vColor;
             void main() {
                 vec3 n = normalize(vNormal);
-                vec3 keyDir = normalize(vec3(-0.62, -0.46, 0.63));
-                vec3 fillDir = normalize(vec3(0.55, 0.52, 0.65));
+                vec3 v = normalize(uViewDir);
+                vec3 keyDir = normalize(vec3(-0.62, -0.45, 0.64));
+                vec3 fillDir = normalize(vec3(0.54, 0.55, 0.64));
                 float keyDiff = max(dot(n, keyDir), 0.0);
                 float fillDiff = max(dot(n, fillDir), 0.0);
-                float hemi = 0.44 + 0.14 * n.z;
-                float light = hemi + 0.48 * keyDiff + 0.20 * fillDiff;
-                vec3 lit = clamp(vColor.rgb * light + vec3(uTintBoost), 0.0, 1.0);
+                float hemi = 0.42 + 0.16 * n.z;
+
+                vec3 halfVec = normalize(keyDir + v);
+                float spec = pow(max(dot(n, halfVec), 0.0), 28.0) * 0.22;
+                float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.12;
+
+                float light = hemi + 0.50 * keyDiff + 0.18 * fillDiff;
+                vec3 lit = clamp(vColor.rgb * light + vec3(spec + rim + uTintBoost), 0.0, 1.0);
                 float luma = dot(lit, vec3(0.299, 0.587, 0.114));
-                vec3 staleGrey = mix(vec3(luma), vec3(0.52), 0.30);
+                vec3 staleGrey = mix(vec3(luma), vec3(0.50), 0.32);
                 vec3 finalRgb = mix(lit, staleGrey, uStaleMix);
                 gl_FragColor = vec4(finalRgb, vColor.a);
             }

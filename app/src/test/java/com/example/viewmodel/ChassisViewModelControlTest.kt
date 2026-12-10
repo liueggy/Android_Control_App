@@ -221,11 +221,139 @@ class ChassisViewModelControlTest {
     }
 
     @Test
+    fun damiaoMultiMode_homeTargetSweepStallAndTabSwitch_workClosedLoop() {
+        var nowMs = 20_000L
+        val fakeBle = FakeBleTransport()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = ChassisViewModel(
+            application = app,
+            bleClient = fakeBle,
+            startBackgroundLoops = false,
+            persistPreferences = false,
+            clockMs = { nowMs }
+        )
+
+        vm.connectBleDevice(BleDeviceItem("AA:BB:CC:DD:EE:FF", "JDY-31", -48, true))
+        fakeBle.callback?.onBleBytesReceived(
+            fakeBle.activeEpoch,
+            buildPacket(statusByte = 0x28, owner = 0, ownerStatus = 0, damiaoAngleRad = 0.12f)
+        )
+        vm.rearm()
+        nowMs += 50L
+        fakeBle.callback?.onBleBytesReceived(
+            fakeBle.activeEpoch,
+            buildPacket(statusByte = 0x21, owner = 4, ownerStatus = 1, damiaoAngleRad = 0.12f)
+        )
+        assertTrue(vm.uiState.value.canDrive)
+
+        // 1. One-tap Return-to-Zero (from +0.12 rad -> 0.0 rad): pulses 0x20 (-1)
+        fakeBle.writtenFrames.clear()
+        vm.startDamiaoHome()
+        assertEquals(DamiaoAutoState.HOMING, vm.uiState.value.damiaoAutoState)
+        assertEquals(-1, vm.uiState.value.activeDamiaoJog)
+        assertEquals(0x20, fakeBle.writtenFrames.last()[1].toInt() and 0xFF)
+
+        // After 350ms hold, sequencer enters 160ms zero-frame gap (0x00) to reset firmware state 5->0
+        nowMs += 360L
+        fakeBle.callback?.onBleBytesReceived(
+            fakeBle.activeEpoch,
+            buildPacket(statusByte = 0x21, owner = 4, ownerStatus = 1, damiaoAngleRad = 0.07f)
+        )
+        fakeBle.writtenFrames.clear()
+        vm.tickSendForTest()
+        assertEquals(0, vm.uiState.value.activeDamiaoJog)
+        assertEquals(0x00, fakeBle.writtenFrames.last()[1].toInt() and 0xFF)
+
+        // After 160ms gap, starts second negative pulse (0x20)
+        nowMs += 170L
+        fakeBle.callback?.onBleBytesReceived(
+            fakeBle.activeEpoch,
+            buildPacket(statusByte = 0x21, owner = 4, ownerStatus = 1, damiaoAngleRad = 0.07f)
+        )
+        fakeBle.writtenFrames.clear()
+        vm.tickSendForTest()
+        assertEquals(-1, vm.uiState.value.activeDamiaoJog)
+        assertEquals(0x20, fakeBle.writtenFrames.last()[1].toInt() and 0xFF)
+
+        // CAN 0x5C reports arrival within deadband (0.01 rad <= 0.032 rad) -> immediate zero frame + IDLE
+        nowMs += 120L
+        fakeBle.writtenFrames.clear()
+        fakeBle.callback?.onBleBytesReceived(
+            fakeBle.activeEpoch,
+            buildPacket(statusByte = 0x21, owner = 4, ownerStatus = 1, damiaoAngleRad = 0.01f)
+        )
+        assertEquals(DamiaoAutoState.IDLE, vm.uiState.value.damiaoAutoState)
+        assertEquals(0, vm.uiState.value.activeDamiaoJog)
+        assertEquals("云台已归零", vm.uiState.value.infoMessage)
+        assertEquals(0x00, fakeBle.writtenFrames.last()[1].toInt() and 0xFF)
+
+        // 2. Continuous cruise stall protection: 4 full pulse cycles with unchanged angle auto-stops
+        vm.setDamiaoContinuousHold(1)
+        assertEquals(DamiaoAutoState.CONTINUOUS_CRUISE, vm.uiState.value.damiaoAutoState)
+        repeat(C50cProtocol.DAMIAO_MAX_STALL_PULSES) {
+            nowMs += 360L
+            fakeBle.callback?.onBleBytesReceived(
+                fakeBle.activeEpoch,
+                buildPacket(statusByte = 0x21, owner = 4, ownerStatus = 1, damiaoAngleRad = 0.01f)
+            )
+            vm.tickSendForTest() // enter gap
+            nowMs += 170L
+            fakeBle.callback?.onBleBytesReceived(
+                fakeBle.activeEpoch,
+                buildPacket(statusByte = 0x21, owner = 4, ownerStatus = 1, damiaoAngleRad = 0.01f)
+            )
+            vm.tickSendForTest() // evaluate stall at end of gap
+        }
+        assertEquals(DamiaoAutoState.IDLE, vm.uiState.value.damiaoAutoState)
+        assertEquals("云台角度未变化，已自动停止", vm.uiState.value.infoMessage)
+
+        // 3. Reciprocating sweep turnaround & Tab switch auto-stop
+        vm.selectControlTab(ControlTab.GIMBAL)
+        vm.updateDamiaoSweepSpanDeg(30)
+        val span30Rad = C50cProtocol.degToRad(30f)
+        // Position slightly negative -> first sweep leg targets +30 deg (+1)
+        nowMs += 50L
+        fakeBle.callback?.onBleBytesReceived(
+            fakeBle.activeEpoch,
+            buildPacket(statusByte = 0x21, owner = 4, ownerStatus = 1, damiaoAngleRad = -0.05f)
+        )
+        vm.toggleDamiaoSweep()
+        assertEquals(DamiaoAutoState.SWEEPING, vm.uiState.value.damiaoAutoState)
+        assertEquals(1, vm.uiState.value.activeDamiaoJog)
+
+        // Reach +30 deg -> pauses for 400ms (0x00), then reverses toward -30 deg (-1 / 0x20)
+        nowMs += 100L
+        fakeBle.callback?.onBleBytesReceived(
+            fakeBle.activeEpoch,
+            buildPacket(statusByte = 0x21, owner = 4, ownerStatus = 1, damiaoAngleRad = span30Rad)
+        )
+        vm.tickSendForTest()
+        assertEquals(0, vm.uiState.value.activeDamiaoJog)
+
+        nowMs += C50cProtocol.DAMIAO_SWEEP_PAUSE_MS + 20L
+        fakeBle.callback?.onBleBytesReceived(
+            fakeBle.activeEpoch,
+            buildPacket(statusByte = 0x21, owner = 4, ownerStatus = 1, damiaoAngleRad = span30Rad)
+        )
+        fakeBle.writtenFrames.clear()
+        vm.tickSendForTest()
+        assertEquals(-1, vm.uiState.value.activeDamiaoJog)
+        assertEquals(0x20, fakeBle.writtenFrames.last()[1].toInt() and 0xFF)
+
+        // Switching cockpit tab immediately aborts active sweep and sends clean zero frame
+        fakeBle.writtenFrames.clear()
+        vm.selectControlTab(ControlTab.DRIVE)
+        assertEquals(ControlTab.DRIVE, vm.uiState.value.selectedTab)
+        assertEquals(DamiaoAutoState.IDLE, vm.uiState.value.damiaoAutoState)
+        assertEquals(0x00, fakeBle.writtenFrames.last()[1].toInt() and 0xFF)
+    }
+
+    @Test
     fun solidCraftBinaryRobotAsset_loadsAllArticulatedMeshChunks() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val chunks = RobotMeshAsset.load(app)
-        // 8 SolidCraft binary chunks (opaque + translucent) + 3 procedural guide chunks
-        assertEquals(11, chunks.size)
+        // 8 SolidCraft binary chunks (opaque + translucent) + 9 procedural studio/compass/marker chunks
+        assertEquals(17, chunks.size)
         assertTrue(chunks.all { it.vertexCount > 0 && it.indexCount > 0 })
     }
 }

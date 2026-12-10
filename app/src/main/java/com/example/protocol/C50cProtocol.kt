@@ -77,6 +77,13 @@ object C50cProtocol {
     const val DAMIAO_JOG_STEP_RAD = 0.05f
     const val DAMIAO_JOG_STEP_DEG = 2.9f
     const val DAMIAO_MAX_SPEED_RAD_S = 0.2f
+    const val DAMIAO_PULSE_HOLD_MS = 350L
+    const val DAMIAO_PULSE_GAP_MS = 160L
+    const val DAMIAO_TARGET_DEADBAND_RAD = 0.032f
+    const val DAMIAO_SAFE_LIMIT_RAD = 2.90f
+    const val DAMIAO_SWEEP_PAUSE_MS = 400L
+    const val DAMIAO_MAX_STALL_PULSES = 4
+    const val DAMIAO_STALL_MIN_PROGRESS_RAD = 0.012f
     const val DRIVE_WHEEL_RADIUS_MM = 85f
     const val OMNI_WHEEL_RADIUS_MM = 76f
 
@@ -187,6 +194,9 @@ object C50cProtocol {
 
     fun radToDeg(rad: Float): Float =
         if (rad.isFinite()) (rad * 180.0 / Math.PI).toFloat() else 0f
+
+    fun degToRad(deg: Float): Float =
+        if (deg.isFinite()) (deg * Math.PI / 180.0).toFloat() else 0f
 
     /**
      * Pure display-layer angle smoothing with jump/discontinuity guard so power-cycle resets
