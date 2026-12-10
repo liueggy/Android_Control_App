@@ -6,7 +6,12 @@ import com.example.data.BleClientListener
 import com.example.data.BleDeviceItem
 import com.example.data.BleTransport
 import com.example.protocol.C50cProtocol
+import com.example.ui.components.DEFAULT_CAMERA_DISTANCE_MM
+import com.example.ui.components.MAX_CAMERA_DISTANCE_MM
+import com.example.ui.components.MIN_CAMERA_DISTANCE_MM
 import com.example.ui.components.RobotMeshAsset
+import com.example.ui.components.computeCameraZoomMultiplier
+import com.example.ui.components.computeZoomedCameraDistanceMm
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -355,5 +360,31 @@ class ChassisViewModelControlTest {
         // 8 SolidCraft binary chunks (opaque + translucent) + 9 procedural studio/compass/marker chunks
         assertEquals(17, chunks.size)
         assertTrue(chunks.all { it.vertexCount > 0 && it.indexCount > 0 })
+    }
+
+    @Test
+    fun cameraPinchZoom_scalesDistanceSmoothlyAndClampsWithinSafeBounds() {
+        // Default 1.0x zoom
+        assertEquals(1.0f, computeCameraZoomMultiplier(DEFAULT_CAMERA_DISTANCE_MM), 1e-4f)
+
+        // Spreading fingers (zoomFactor = 2.0f) halves distance -> 2.0x magnification
+        val zoomedIn = computeZoomedCameraDistanceMm(DEFAULT_CAMERA_DISTANCE_MM, 2.0f)
+        assertEquals(820f, zoomedIn, 1e-3f)
+        assertEquals(2.0f, computeCameraZoomMultiplier(zoomedIn), 1e-3f)
+
+        // Extreme pinch-in clamps cleanly at MIN_CAMERA_DISTANCE_MM (620 mm)
+        val maxIn = computeZoomedCameraDistanceMm(zoomedIn, 5.0f)
+        assertEquals(MIN_CAMERA_DISTANCE_MM, maxIn, 1e-3f)
+
+        // Pinching fingers together (zoomFactor = 0.5f) zooms out and clamps at MAX_CAMERA_DISTANCE_MM (3200 mm)
+        val zoomedOut = computeZoomedCameraDistanceMm(DEFAULT_CAMERA_DISTANCE_MM, 0.5f)
+        assertEquals(MAX_CAMERA_DISTANCE_MM, zoomedOut, 1e-3f)
+
+        // Non-finite or zero factor preserves valid clamped distance
+        assertEquals(
+            DEFAULT_CAMERA_DISTANCE_MM,
+            computeZoomedCameraDistanceMm(DEFAULT_CAMERA_DISTANCE_MM, Float.NaN),
+            1e-3f
+        )
     }
 }

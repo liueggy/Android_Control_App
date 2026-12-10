@@ -16,7 +16,11 @@ import android.provider.Settings
 import android.view.TextureView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -47,12 +51,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
@@ -64,6 +72,7 @@ import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.ui.theme.TelemetryNumberSmall
 import com.example.viewmodel.ChassisUiState
 import com.example.viewmodel.LiftDirection
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
@@ -72,7 +81,22 @@ import kotlin.math.sqrt
 
 private const val DEFAULT_AZIMUTH_DEG = 216f
 private const val DEFAULT_ELEVATION_DEG = 24f
-private const val DEFAULT_DISTANCE_MM = 1640f
+internal const val DEFAULT_CAMERA_DISTANCE_MM = 1640f
+internal const val MIN_CAMERA_DISTANCE_MM = 620f
+internal const val MAX_CAMERA_DISTANCE_MM = 3200f
+
+internal fun computeZoomedCameraDistanceMm(currentDistanceMm: Float, zoomFactor: Float): Float {
+    if (!currentDistanceMm.isFinite() || !zoomFactor.isFinite() || zoomFactor <= 0.01f) {
+        return currentDistanceMm.coerceIn(MIN_CAMERA_DISTANCE_MM, MAX_CAMERA_DISTANCE_MM)
+    }
+    val clampedFactor = zoomFactor.coerceIn(0.25f, 4.0f)
+    return (currentDistanceMm / clampedFactor).coerceIn(MIN_CAMERA_DISTANCE_MM, MAX_CAMERA_DISTANCE_MM)
+}
+
+internal fun computeCameraZoomMultiplier(distanceMm: Float): Float {
+    val safeDist = distanceMm.coerceIn(MIN_CAMERA_DISTANCE_MM, MAX_CAMERA_DISTANCE_MM)
+    return DEFAULT_CAMERA_DISTANCE_MM / safeDist
+}
 
 @Composable
 fun Robot3dPreviewCard(
@@ -101,6 +125,11 @@ fun Robot3dPreviewCard(
     val isStale = state.connected && !state.feedbackFresh
 
     val controller = remember { RobotGlController() }
+    var zoomMultiplier by remember { mutableFloatStateOf(1f) }
+    val resetCameraAndZoom = {
+        controller.resetCamera()
+        zoomMultiplier = 1f
+    }
 
     DisposableEffect(controller) {
         onDispose {
@@ -205,16 +234,58 @@ fun Robot3dPreviewCard(
                 .clip(RoundedCornerShape(20.dp))
                 .pointerInput(Unit) {
                     detectTapGestures(
-                        onDoubleTap = { controller.resetCamera() }
+                        onDoubleTap = { resetCameraAndZoom() }
                     )
                 }
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        controller.orbitBy(
-                            deltaAzimuthDeg = -dragAmount.x * 0.36f,
-                            deltaElevationDeg = dragAmount.y * 0.24f
-                        )
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        val touchSlop = viewConfiguration.touchSlop
+                        var totalPanDistance = 0f
+                        var gestureActive = false
+                        var pinching = false
+
+                        do {
+                            val event = awaitPointerEvent()
+                            if (event.changes.any { it.isConsumed }) break
+
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+
+                            if (pressed.size >= 2) {
+                                pinching = true
+                                val zoom = event.calculateZoom()
+                                if (zoom.isFinite() && zoom > 0.01f && abs(zoom - 1f) > 0.0005f) {
+                                    gestureActive = true
+                                    zoomMultiplier = controller.zoomBy(zoom)
+                                }
+                                event.changes.forEach { change ->
+                                    if (change.positionChanged()) {
+                                        change.consume()
+                                    }
+                                }
+                            } else if (!pinching) {
+                                val pan = event.calculatePan()
+                                if (!gestureActive) {
+                                    totalPanDistance += pan.getDistance()
+                                    if (totalPanDistance > touchSlop) {
+                                        gestureActive = true
+                                    }
+                                }
+                                if (gestureActive && (pan.x != 0f || pan.y != 0f)) {
+                                    val orbitDamp = 1f / sqrt(zoomMultiplier.coerceAtLeast(1f))
+                                    controller.orbitBy(
+                                        deltaAzimuthDeg = -pan.x * 0.36f * orbitDamp,
+                                        deltaElevationDeg = pan.y * 0.24f * orbitDamp
+                                    )
+                                    event.changes.forEach { change ->
+                                        if (change.positionChanged()) {
+                                            change.consume()
+                                        }
+                                    }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
                     }
                 }
                 .testTag("robot_3d_viewport")
@@ -296,15 +367,34 @@ fun Robot3dPreviewCard(
                 }
             }
 
-            // Top-Right HUD: 48dp accessible Reset View & Collapse buttons
+            // Top-Right HUD: Live zoom badge (when zoomed) + 48dp accessible Reset View & Collapse buttons
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (abs(zoomMultiplier - 1f) >= 0.04f) {
+                    Surface(
+                        shape = CircleShape,
+                        color = hudPillBg,
+                        modifier = Modifier
+                            .padding(end = 2.dp)
+                            .clip(CircleShape)
+                            .clickable { resetCameraAndZoom() }
+                            .testTag("zoom_3d_badge")
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, "%.1f×", zoomMultiplier),
+                            style = TelemetryNumberSmall,
+                            color = hudTextPrimary,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
                 IconButton(
-                    onClick = { controller.resetCamera() },
+                    onClick = { resetCameraAndZoom() },
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = hudPillBg,
                         contentColor = hudTextPrimary
@@ -349,7 +439,7 @@ fun Robot3dPreviewCard(
                     .padding(10.dp)
             ) {
                 Text(
-                    text = "车头：主动轮箭头 · 拖动旋转 / 双击复位",
+                    text = "车头：主动轮箭头 · 单指旋转 / 双指缩放 / 双击复位",
                     style = MaterialTheme.typography.labelSmall,
                     color = hudTextPrimary.copy(alpha = 0.88f),
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -382,7 +472,7 @@ private class RobotGlController {
 
     private var azimuthDeg: Float = DEFAULT_AZIMUTH_DEG
     private var elevationDeg: Float = DEFAULT_ELEVATION_DEG
-    private var distanceMm: Float = DEFAULT_DISTANCE_MM
+    private var distanceMm: Float = DEFAULT_CAMERA_DISTANCE_MM
 
     private var connected: Boolean = false
     private var feedbackFresh: Boolean = false
@@ -441,11 +531,23 @@ private class RobotGlController {
         }
     }
 
+    fun zoomBy(zoomFactor: Float): Float {
+        synchronized(lock) {
+            val nextDist = computeZoomedCameraDistanceMm(distanceMm, zoomFactor)
+            if (abs(nextDist - distanceMm) > 0.2f) {
+                distanceMm = nextDist
+                dirty = true
+                lock.notifyAll()
+            }
+            return computeCameraZoomMultiplier(distanceMm)
+        }
+    }
+
     fun resetCamera() {
         synchronized(lock) {
             azimuthDeg = DEFAULT_AZIMUTH_DEG
             elevationDeg = DEFAULT_ELEVATION_DEG
-            distanceMm = DEFAULT_DISTANCE_MM
+            distanceMm = DEFAULT_CAMERA_DISTANCE_MM
             dirty = true
             lock.notifyAll()
         }
@@ -741,7 +843,7 @@ private class RobotGlController {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
             val aspect = w.toFloat() / h.toFloat()
-            Matrix.perspectiveM(projMatrix, 0, 35f, aspect, 120f, 4800f)
+            Matrix.perspectiveM(projMatrix, 0, 35f, aspect, 60f, 6000f)
 
             val targetX = 0f
             val targetY = 0f
