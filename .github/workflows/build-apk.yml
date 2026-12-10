@@ -37,21 +37,23 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Generate debug keystore for CI signing
+      - name: Restore fixed APK signing key
+        env:
+          APK_KEYSTORE_B64: ${{ secrets.APK_KEYSTORE_B64 }}
+          APK_KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
         run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          if [ -z "$APK_KEYSTORE_B64" ] || [ -z "$APK_KEYSTORE_PASSWORD" ]; then
+            echo "::error::Missing fixed APK signing secrets"
+            exit 1
           fi
+          umask 077
+          printf '%s' "$APK_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/chassis-signing.p12"
+          keytool -list -keystore "$RUNNER_TEMP/chassis-signing.p12" -storepass:env APK_KEYSTORE_PASSWORD -alias androiddebugkey > /dev/null
+          echo "APK_KEYSTORE_PATH=$RUNNER_TEMP/chassis-signing.p12" >> "$GITHUB_ENV"
 
       - name: Run Unit Tests and Build Debug APK
+        env:
+          APK_KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew :app:testDebugUnitTest :app:assembleDebug -PbuildNumber=${{ github.run_number }} --stacktrace

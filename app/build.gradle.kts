@@ -34,10 +34,13 @@ android {
       keyPassword = System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
+      val fixedKeyPath = System.getenv("APK_KEYSTORE_PATH")
+      val fixedKeyPassword = System.getenv("APK_KEYSTORE_PASSWORD")
+      storeFile = file(fixedKeyPath ?: "${rootDir}/debug.keystore")
+      if (fixedKeyPath != null) storeType = "PKCS12"
+      storePassword = if (fixedKeyPath != null) requireNotNull(fixedKeyPassword) else "android"
       keyAlias = "androiddebugkey"
-      keyPassword = "android"
+      keyPassword = storePassword
     }
   }
 
