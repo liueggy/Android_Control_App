@@ -1620,7 +1620,7 @@ class ChassisViewModel internal constructor(
                 damiaoAngleText = dmAngleText,
                 damiaoReplyCount = damiaoReplyCount,
                 damiaoStatusText = dmStatusText,
-                activeDamiaoJog = if (damiaoAutoState == DamiaoAutoState.HOLDING_STEP) damiaoJog else pulseDir.takeIf { damiaoAutoState != DamiaoAutoState.IDLE } ?: 0,
+                activeDamiaoJog = damiaoJog,
                 canJogDamiao = canJog,
                 damiaoAutoState = damiaoAutoState,
                 damiaoActiveGoalRad = activeGoal,
