@@ -10,6 +10,7 @@ import com.example.ui.components.DEFAULT_CAMERA_DISTANCE_MM
 import com.example.ui.components.MAX_CAMERA_DISTANCE_MM
 import com.example.ui.components.MIN_CAMERA_DISTANCE_MM
 import com.example.ui.components.RobotMeshAsset
+import com.example.ui.components.RobotPartIds
 import com.example.ui.components.computeCameraZoomMultiplier
 import com.example.ui.components.computeZoomedCameraDistanceMm
 import org.junit.Assert.assertEquals
@@ -357,8 +358,9 @@ class ChassisViewModelControlTest {
     fun solidCraftBinaryRobotAsset_loadsAllArticulatedMeshChunks() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val chunks = RobotMeshAsset.load(app)
-        // 8 SolidCraft binary chunks (opaque + translucent) + 9 procedural studio/compass/marker chunks
-        assertEquals(17, chunks.size)
+        // 8 CAD chunks and 10 procedural chunks, including the floor grid.
+        assertEquals(18, chunks.size)
+        assertEquals(1, chunks.count { it.partId == RobotPartIds.FLOOR_GRID })
         assertTrue(chunks.all { it.vertexCount > 0 && it.indexCount > 0 })
     }
 
