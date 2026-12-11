@@ -358,9 +358,10 @@ class ChassisViewModelControlTest {
     fun solidCraftBinaryRobotAsset_loadsAllArticulatedMeshChunks() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val chunks = RobotMeshAsset.load(app)
-        // 8 CAD chunks and 10 procedural chunks, including the floor grid.
-        assertEquals(18, chunks.size)
+        // 8 CAD chunks and 11 procedural chunks, including the floor grid and telescopic lift shaft.
+        assertEquals(19, chunks.size)
         assertEquals(1, chunks.count { it.partId == RobotPartIds.FLOOR_GRID })
+        assertEquals(1, chunks.count { it.partId == RobotPartIds.LIFT_SHAFT_OPAQUE })
         assertTrue(chunks.all { it.vertexCount > 0 && it.indexCount > 0 })
     }
 

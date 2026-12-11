@@ -922,9 +922,12 @@ private class RobotGlController {
             GLES20.glCullFace(GLES20.GL_BACK)
 
             for (chunk in gpuBuffers) {
-                if (chunk.partId >= RobotPartIds.BASE_TRANSLUCENT) continue
+                if (chunk.partId >= RobotPartIds.BASE_TRANSLUCENT &&
+                    chunk.partId != RobotPartIds.LIFT_SHAFT_OPAQUE
+                ) continue
                 buildPartModelMatrix(chunk)
-                val tintBoost = if (chunk.partId == RobotPartIds.LIFT_OPAQUE &&
+                val tintBoost = if ((chunk.partId == RobotPartIds.LIFT_OPAQUE ||
+                        chunk.partId == RobotPartIds.LIFT_SHAFT_OPAQUE) &&
                     connected && feedbackFresh && liftDir != LiftDirection.NONE
                 ) {
                     0.07f
@@ -998,6 +1001,7 @@ private class RobotGlController {
                     RobotPartIds.LIFT_ARROW_UP -> {
                         if (connected && feedbackFresh && liftDir == LiftDirection.UP) {
                             Matrix.setIdentityM(modelMatrix, 0)
+                            translateLiftPreview()
                             Matrix.translateM(modelMatrix, 0, 0f, 0f, sin(liftPulsePhaseRad) * 18f)
                             GLES20.glUniform1f(uTintBoostLoc, 0.18f)
                             drawChunk(chunk)
@@ -1007,6 +1011,7 @@ private class RobotGlController {
                     RobotPartIds.LIFT_ARROW_DOWN -> {
                         if (connected && feedbackFresh && liftDir == LiftDirection.DOWN) {
                             Matrix.setIdentityM(modelMatrix, 0)
+                            translateLiftPreview()
                             Matrix.translateM(modelMatrix, 0, 0f, 0f, -sin(liftPulsePhaseRad) * 18f)
                             GLES20.glUniform1f(uTintBoostLoc, 0.18f)
                             drawChunk(chunk)
@@ -1026,6 +1031,14 @@ private class RobotGlController {
         private fun buildPartModelMatrix(chunk: GpuChunk) {
             Matrix.setIdentityM(modelMatrix, 0)
             when (chunk.partId) {
+                RobotPartIds.LIFT_SHAFT_OPAQUE -> {
+                    // Telescopic inner lift shaft spans continuously from lower sleeve (Z=415) into rising column (Z=470+travel+10)
+                    Matrix.translateM(modelMatrix, 0, 0f, 0f, 415f)
+                    Matrix.scaleM(modelMatrix, 0, 1f, 1f, 65f + displayLiftFraction * 100f)
+                }
+                RobotPartIds.LIFT_OPAQUE -> {
+                    translateLiftPreview()
+                }
                 RobotPartIds.GIMBAL_OPAQUE -> {
                     translateLiftPreview()
                     val deg = C50cProtocol.radToDeg(displayGimbalRad)
