@@ -922,12 +922,9 @@ private class RobotGlController {
             GLES20.glCullFace(GLES20.GL_BACK)
 
             for (chunk in gpuBuffers) {
-                if (chunk.partId >= RobotPartIds.BASE_TRANSLUCENT &&
-                    chunk.partId != RobotPartIds.LIFT_SHAFT_OPAQUE
-                ) continue
+                if (chunk.partId >= RobotPartIds.BASE_TRANSLUCENT) continue
                 buildPartModelMatrix(chunk)
-                val tintBoost = if ((chunk.partId == RobotPartIds.LIFT_OPAQUE ||
-                        chunk.partId == RobotPartIds.LIFT_SHAFT_OPAQUE) &&
+                val tintBoost = if (chunk.partId == RobotPartIds.LIFT_OPAQUE &&
                     connected && feedbackFresh && liftDir != LiftDirection.NONE
                 ) {
                     0.07f
@@ -1031,11 +1028,6 @@ private class RobotGlController {
         private fun buildPartModelMatrix(chunk: GpuChunk) {
             Matrix.setIdentityM(modelMatrix, 0)
             when (chunk.partId) {
-                RobotPartIds.LIFT_SHAFT_OPAQUE -> {
-                    // Telescopic inner lift shaft spans continuously from lower sleeve (Z=415) into rising column (Z=470+travel+10)
-                    Matrix.translateM(modelMatrix, 0, 0f, 0f, 415f)
-                    Matrix.scaleM(modelMatrix, 0, 1f, 1f, 65f + displayLiftFraction * 100f)
-                }
                 RobotPartIds.LIFT_OPAQUE -> {
                     translateLiftPreview()
                 }

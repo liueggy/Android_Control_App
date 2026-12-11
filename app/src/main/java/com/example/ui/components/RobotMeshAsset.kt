@@ -17,7 +17,6 @@ internal object RobotPartIds {
     const val WHEEL_OMNI_LEFT = 5
     const val WHEEL_OMNI_RIGHT = 6
     const val BASE_TRANSLUCENT = 7
-    const val LIFT_SHAFT_OPAQUE = 8
     const val FLOOR_SHADOW = 9
     const val FLOOR_GUIDE = 10
     const val FLOOR_GRID = 18
@@ -303,12 +302,7 @@ internal object RobotMeshAsset {
             )
         }
 
-        // 8. Telescopic inner lift shaft (unit Z in [0, 1], scaled dynamically in Pass 1)
-        val liftShaftBuilder = MeshBuilder()
-        addTelescopicLiftShaft(liftShaftBuilder, cx = 25f, cy = 0f, halfSize = 19f)
-
         return listOf(
-            liftShaftBuilder.toChunk(RobotPartIds.LIFT_SHAFT_OPAQUE, 25f, 0f, 0f),
             gridBuilder.toChunk(RobotPartIds.FLOOR_GRID),
             shadowBuilder.toChunk(RobotPartIds.FLOOR_SHADOW),
             floorBuilder.toChunk(RobotPartIds.FLOOR_GUIDE),
@@ -319,62 +313,6 @@ internal object RobotMeshAsset {
             rightWheelMark.toChunk(RobotPartIds.WHEEL_MARKER_DRIVE_RIGHT, -175f, 275f, 85f),
             upBuilder.toChunk(RobotPartIds.LIFT_ARROW_UP),
             downBuilder.toChunk(RobotPartIds.LIFT_ARROW_DOWN)
-        )
-    }
-
-    private fun addTelescopicLiftShaft(
-        builder: MeshBuilder,
-        cx: Float,
-        cy: Float,
-        halfSize: Float
-    ) {
-        val x0 = cx - halfSize
-        val x1 = cx + halfSize
-        val y0 = cy - halfSize
-        val y1 = cy + halfSize
-        val z0 = 0f
-        val z1 = 1f
-        // Brushed anodized aluminum shaft body
-        val mr = 0.74f
-        val mg = 0.77f
-        val mb = 0.80f
-        // +X face
-        builder.addQuad(x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z1, 1f, 0f, 0f, mr, mg, mb, 1f)
-        // -X face
-        builder.addQuad(x0, y1, z0, x0, y0, z0, x0, y0, z1, x0, y1, z1, -1f, 0f, 0f, mr, mg, mb, 1f)
-        // +Y face
-        builder.addQuad(x1, y1, z0, x0, y1, z0, x0, y1, z1, x1, y1, z1, 0f, 1f, 0f, mr, mg, mb, 1f)
-        // -Y face
-        builder.addQuad(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, 0f, -1f, 0f, mr, mg, mb, 1f)
-        // +Z top cap & -Z bottom cap
-        builder.addQuad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, 0f, 0f, 1f, mr, mg, mb, 1f)
-        builder.addQuad(x0, y1, z0, x1, y1, z0, x1, y0, z0, x0, y0, z0, 0f, 0f, -1f, mr, mg, mb, 1f)
-
-        // Dark vertical T-slot groove strips along all 4 faces to match real aluminum profile
-        val gw = 4.5f
-        val eps = 0.35f
-        val gr = 0.24f
-        val gg = 0.27f
-        val gb = 0.30f
-        builder.addQuad(
-            x1 + eps, cy - gw, z0, x1 + eps, cy + gw, z0,
-            x1 + eps, cy + gw, z1, x1 + eps, cy - gw, z1,
-            1f, 0f, 0f, gr, gg, gb, 1f
-        )
-        builder.addQuad(
-            x0 - eps, cy + gw, z0, x0 - eps, cy - gw, z0,
-            x0 - eps, cy - gw, z1, x0 - eps, cy + gw, z1,
-            -1f, 0f, 0f, gr, gg, gb, 1f
-        )
-        builder.addQuad(
-            cx + gw, y1 + eps, z0, cx - gw, y1 + eps, z0,
-            cx - gw, y1 + eps, z1, cx + gw, y1 + eps, z1,
-            0f, 1f, 0f, gr, gg, gb, 1f
-        )
-        builder.addQuad(
-            cx - gw, y0 - eps, z0, cx + gw, y0 - eps, z0,
-            cx + gw, y0 - eps, z1, cx - gw, y0 - eps, z1,
-            0f, -1f, 0f, gr, gg, gb, 1f
         )
     }
 
