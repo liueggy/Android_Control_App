@@ -38,6 +38,7 @@ fun DiagnosticsDeckPanel(
     onToggleReduceMotion: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val feedback = rememberControlFeedback()
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -144,7 +145,7 @@ fun DiagnosticsDeckPanel(
                     .toggleable(
                         value = state.reduceMotion,
                         role = Role.Switch,
-                        onValueChange = onToggleReduceMotion
+                        onValueChange = { feedback.tick(); onToggleReduceMotion(it) }
                     )
             ) {
                 Switch(checked = state.reduceMotion, onCheckedChange = null)

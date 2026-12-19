@@ -58,6 +58,7 @@ fun BleScannerBottomSheet(
     onSelectDevice: (BleDeviceItem) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val feedback = rememberControlFeedback()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -97,7 +98,7 @@ fun BleScannerBottomSheet(
                 }
                 Row {
                     IconButton(
-                        onClick = onRescan,
+                        onClick = { feedback.tap(); onRescan() },
                         modifier = Modifier.testTag("ble_rescan_button")
                     ) {
                         Icon(
@@ -120,7 +121,7 @@ fun BleScannerBottomSheet(
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
                     selected = !scanAll,
-                    onClick = { onToggleScanAll(false) },
+                    onClick = { feedback.tick(); onToggleScanAll(false) },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                     modifier = Modifier.testTag("ble_filter_c50c_button")
                 ) {
@@ -128,7 +129,7 @@ fun BleScannerBottomSheet(
                 }
                 SegmentedButton(
                     selected = scanAll,
-                    onClick = { onToggleScanAll(true) },
+                    onClick = { feedback.tick(); onToggleScanAll(true) },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                     modifier = Modifier.testTag("ble_filter_all_button")
                 ) {
@@ -197,7 +198,7 @@ fun BleScannerBottomSheet(
                         BleDeviceRow(
                             item = item,
                             shape = groupedShape(index, devices.size),
-                            onClick = { onSelectDevice(item) }
+                            onClick = { feedback.tap(); onSelectDevice(item) }
                         )
                     }
                 }

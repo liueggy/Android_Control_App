@@ -1,4 +1,4 @@
-name: Build Android Debug APK
+name: Build Android APK
 
 on:
   push:
@@ -51,18 +51,18 @@ jobs:
           keytool -list -keystore "$RUNNER_TEMP/chassis-signing.p12" -storepass:env APK_KEYSTORE_PASSWORD -alias androiddebugkey > /dev/null
           echo "APK_KEYSTORE_PATH=$RUNNER_TEMP/chassis-signing.p12" >> "$GITHUB_ENV"
 
-      - name: Run Unit Tests and Build Debug APK
+      - name: Run Unit Tests and Build APK
         env:
           APK_KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleDebug -PbuildNumber=${{ github.run_number }} --stacktrace
+          ./gradlew :app:testDebugUnitTest :app:assembleDistribution -PbuildNumber=${{ github.run_number }} --stacktrace
 
-      - name: Upload Debug APK artifact
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: chassis-control-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: chassis-control-apk
+          path: app/build/outputs/apk/distribution/app-distribution.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -71,8 +71,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v1.0.${{ github.run_number }}"
-          APK_NAME="chassis-control-debug.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
+          APK_NAME="chassis-control.apk"
+          cp app/build/outputs/apk/distribution/app-distribution.apk "$APK_NAME"
           gh release create "$TAG" "$APK_NAME" \
             --target "$GITHUB_SHA" \
             --title "底盘控制 $TAG" \

@@ -79,6 +79,7 @@ fun ChassisStickyHeader(
     onOpenUpdate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val feedback = rememberControlFeedback()
     val semantic = LocalSemanticStatusColors.current
 
     val connDotColor by animateColorAsState(
@@ -137,7 +138,7 @@ fun ChassisStickyHeader(
             // Row 1: Title + BLE pill + Inline status pill + 48dp Update + Guarded Emergency Stop
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
@@ -149,7 +150,7 @@ fun ChassisStickyHeader(
                         modifier = Modifier
                             .weight(1f)
                             .clip(MaterialTheme.shapes.medium)
-                            .clickable(enabled = !state.connected && !state.connecting, onClick = onConnectBle)
+                            .clickable(enabled = !state.connected && !state.connecting, onClick = { feedback.tap(); onConnectBle() })
                             .testTag("connection_status_pill")
                     ) {
                         Text(
@@ -179,7 +180,7 @@ fun ChassisStickyHeader(
                     if (!inlineNotice.isNullOrBlank()) {
                         val isAlert = state.isErrorInfo || state.hasSystemFault
                         Surface(
-                            shape = CircleShape,
+                            shape = MaterialTheme.shapes.large,
                             color = if (isAlert) {
                                 MaterialTheme.colorScheme.errorContainer
                             } else {
@@ -208,7 +209,7 @@ fun ChassisStickyHeader(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     IconButton(
-                        onClick = onOpenUpdate,
+                        onClick = { feedback.tap(); onOpenUpdate() },
                         colors = IconButtonDefaults.iconButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                         ),
@@ -243,7 +244,7 @@ fun ChassisStickyHeader(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
                     ) {
                         Button(
-                            onClick = onEmergencyStop,
+                            onClick = { onEmergencyStop(); feedback.stop() },
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.error,
@@ -329,7 +330,7 @@ fun ChassisStickyHeader(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = onConnectBle,
+                        onClick = { feedback.tap(); onConnectBle() },
                         enabled = !state.connecting,
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -358,7 +359,7 @@ fun ChassisStickyHeader(
                     }
 
                     FilledTonalButton(
-                        onClick = onScanAllBle,
+                        onClick = { feedback.tap(); onScanAllBle() },
                         enabled = !state.connecting,
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -378,7 +379,7 @@ fun ChassisStickyHeader(
 
                     if (state.connecting) {
                         OutlinedButton(
-                            onClick = onDisconnect,
+                            onClick = { feedback.tap(); onDisconnect() },
                             shape = CircleShape,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier
@@ -403,7 +404,10 @@ fun ChassisStickyHeader(
                     }
 
                     Button(
-                        onClick = if (state.canTakeoverControl) onEmergencyTakeover else onClaimControl,
+                        onClick = {
+                            feedback.tap()
+                            if (state.canTakeoverControl) onEmergencyTakeover() else onClaimControl()
+                        },
                         enabled = state.canClaimControl || state.canTakeoverControl,
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -422,7 +426,7 @@ fun ChassisStickyHeader(
                     }
 
                     FilledTonalButton(
-                        onClick = onReleaseControl,
+                        onClick = { feedback.tap(); onReleaseControl() },
                         enabled = state.canReleaseControl,
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -441,7 +445,7 @@ fun ChassisStickyHeader(
                     }
 
                     OutlinedButton(
-                        onClick = onDisconnect,
+                        onClick = { feedback.tap(); onDisconnect() },
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier

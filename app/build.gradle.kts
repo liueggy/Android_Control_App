@@ -58,6 +58,15 @@ android {
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
     }
+    // Keep the existing update signature while shipping optimized Compose code.
+    create("distribution") {
+      initWith(getByName("release"))
+      matchingFallbacks += "release"
+      isDebuggable = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      signingConfig = signingConfigs.getByName("debugConfig")
+    }
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11

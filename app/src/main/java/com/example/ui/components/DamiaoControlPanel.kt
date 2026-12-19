@@ -51,8 +51,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -70,6 +68,7 @@ import kotlin.math.sin
 
 @Composable
 fun DamiaoControlPanel(
+    navigating: Boolean,
     state: ChassisUiState,
     onSelectMode: (DamiaoControlMode) -> Unit,
     onStepJog: (Int) -> Unit,
@@ -85,7 +84,7 @@ fun DamiaoControlPanel(
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalSemanticStatusColors.current
-    val haptic = LocalHapticFeedback.current
+    val haptic = rememberControlFeedback()
 
     val isAutoRunning = state.damiaoAutoState == DamiaoAutoState.HOMING ||
         state.damiaoAutoState == DamiaoAutoState.MOVING_TO_TARGET ||
@@ -177,7 +176,7 @@ fun DamiaoControlPanel(
                 if (isAutoRunning) {
                     Button(
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            haptic.stop()
                             onStopDamiao()
                         },
                         shape = RoundedCornerShape(12.dp),
@@ -201,10 +200,10 @@ fun DamiaoControlPanel(
                 } else {
                     FilledTonalButton(
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            haptic.tap()
                             onHomeZero()
                         },
-                        enabled = state.canJogDamiao,
+                        enabled = !navigating && state.canJogDamiao,
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         modifier = Modifier
@@ -275,7 +274,7 @@ fun DamiaoControlPanel(
                                 label = if (negActive) "已发送 -5°" else "反向 -5°",
                                 icon = Icons.Rounded.RotateLeft,
                                 contentDesc = "按住反向单步点动 5 度",
-                                enabled = state.canJogDamiao || negActive,
+                                enabled = !navigating && (state.canJogDamiao || negActive),
                                 active = negActive,
                                 onPress = { onStepJog(-1) },
                                 onRelease = { onStepJog(0) },
@@ -289,7 +288,7 @@ fun DamiaoControlPanel(
                                 label = if (posActive) "已发送 +5°" else "正向 +5°",
                                 icon = Icons.Rounded.RotateRight,
                                 contentDesc = "按住正向单步点动 5 度",
-                                enabled = state.canJogDamiao || posActive,
+                                enabled = !navigating && (state.canJogDamiao || posActive),
                                 active = posActive,
                                 onPress = { onStepJog(1) },
                                 onRelease = { onStepJog(0) },
@@ -323,7 +322,7 @@ fun DamiaoControlPanel(
                             for ((speed, label) in listOf(250 to "低 · 0.25", 500 to "中 · 0.5", 750 to "高 · 0.75")) {
                                 FilterChip(
                                     selected = state.damiaoSpeed == speed,
-                                    onClick = { onSpeedChange(speed) },
+                                    onClick = { haptic.tick(); onSpeedChange(speed) },
                                     enabled = state.damiaoSpeedAvailable &&
                                         state.damiaoAutoState == DamiaoAutoState.IDLE,
                                     label = { Text(label, maxLines = 1) }
@@ -342,7 +341,7 @@ fun DamiaoControlPanel(
                                 label = if (negCruise) "正在左旋..." else "按住左旋",
                                 icon = Icons.Rounded.FastRewind,
                                 contentDesc = "按住持续左旋，松手即停",
-                                enabled = state.canJogDamiao || negCruise,
+                                enabled = !navigating && (state.canJogDamiao || negCruise),
                                 active = negCruise,
                                 onPress = { onContinuousHold(-1) },
                                 onRelease = { onContinuousHold(0) },
@@ -356,7 +355,7 @@ fun DamiaoControlPanel(
                                 label = if (posCruise) "正在右旋..." else "按住右旋",
                                 icon = Icons.Rounded.FastForward,
                                 contentDesc = "按住持续右旋，松手即停",
-                                enabled = state.canJogDamiao || posCruise,
+                                enabled = !navigating && (state.canJogDamiao || posCruise),
                                 active = posCruise,
                                 onPress = { onContinuousHold(1) },
                                 onRelease = { onContinuousHold(0) },
@@ -402,7 +401,7 @@ fun DamiaoControlPanel(
                                         .height(40.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            haptic.tick(frequent = true)
                                             onTargetDegChange(deg)
                                         }
                                 ) {
@@ -448,7 +447,7 @@ fun DamiaoControlPanel(
                                     onValueChange = { raw ->
                                         val snapped = ((raw / 5f).roundToInt() * 5f).coerceIn(-165f, 165f)
                                         if (snapped != state.damiaoTargetInputDeg) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            haptic.tick(frequent = true)
                                             onTargetDegChange(snapped)
                                         }
                                     },
@@ -463,10 +462,10 @@ fun DamiaoControlPanel(
                             val movingTarget = state.damiaoAutoState == DamiaoAutoState.MOVING_TO_TARGET
                             Button(
                                 onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    haptic.tap()
                                     if (movingTarget) onStopDamiao() else onStartGotoTarget()
                                 },
-                                enabled = state.canJogDamiao || movingTarget,
+                                enabled = (!navigating && state.canJogDamiao) || movingTarget,
                                 colors = if (movingTarget) {
                                     ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.error,
@@ -518,7 +517,7 @@ fun DamiaoControlPanel(
                                         .height(42.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable(enabled = state.damiaoAutoState != DamiaoAutoState.SWEEPING) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            haptic.tap()
                                             onSweepSpanChange(span)
                                         }
                                 ) {
@@ -540,10 +539,10 @@ fun DamiaoControlPanel(
                         val sweeping = state.damiaoAutoState == DamiaoAutoState.SWEEPING
                         Button(
                             onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                haptic.stop()
                                 onToggleSweep()
                             },
-                            enabled = state.canJogDamiao || sweeping,
+                            enabled = (!navigating && state.canJogDamiao) || sweeping,
                             colors = if (sweeping) {
                                 ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.error,

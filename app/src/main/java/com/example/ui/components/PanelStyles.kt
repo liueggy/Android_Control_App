@@ -18,8 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -36,16 +34,14 @@ internal fun groupedShape(index: Int, count: Int, horizontal: Boolean = false): 
 @Composable
 internal fun PillSelector(
     modifier: Modifier = Modifier,
-    primary: Boolean = false,
     content: @Composable RowScope.() -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = if (primary) colors.primary else colors.surfaceContainerHigh,
-        contentColor = if (primary) colors.onPrimary else colors.onSurfaceVariant,
-        shadowElevation = if (primary) 3.dp else 0.dp
+        color = colors.surfaceContainerHigh,
+        contentColor = colors.onSurfaceVariant
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().selectableGroup().padding(4.dp),
@@ -62,7 +58,7 @@ internal fun RowScope.PillOption(
     onSelect: () -> Unit,
     content: @Composable RowScope.() -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptic = rememberControlFeedback()
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier
@@ -70,13 +66,13 @@ internal fun RowScope.PillOption(
             .height(48.dp)
             .clip(CircleShape)
             .selectable(selected = selected, role = Role.Tab) {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                haptic.tap()
                 onSelect()
             }
             .testTag(tag),
         shape = CircleShape,
-        color = if (selected) colors.surface else Color.Transparent,
-        contentColor = if (selected) colors.primary else LocalContentColor.current
+        color = if (selected) colors.primary else Color.Transparent,
+        contentColor = if (selected) colors.onPrimary else LocalContentColor.current
     ) {
         Row(
             horizontalArrangement = Arrangement.Center,

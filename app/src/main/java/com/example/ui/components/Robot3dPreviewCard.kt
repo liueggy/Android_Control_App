@@ -109,6 +109,7 @@ fun Robot3dPreviewCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val feedback = rememberControlFeedback()
     val isInspection = LocalInspectionMode.current
     val isDark = isSystemInDarkTheme()
     val semantic = LocalSemanticStatusColors.current
@@ -129,6 +130,7 @@ fun Robot3dPreviewCard(
     val controller = remember { RobotGlController() }
     var zoomMultiplier by remember { mutableFloatStateOf(1f) }
     val resetCameraAndZoom = {
+        feedback.tap()
         controller.resetCamera()
         zoomMultiplier = 1f
     }
@@ -189,7 +191,7 @@ fun Robot3dPreviewCard(
                     )
                 }
                 FilledTonalButton(
-                    onClick = { onToggleVisible(true) },
+                    onClick = { feedback.tap(); onToggleVisible(true) },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     shape = CircleShape,
                     modifier = Modifier
@@ -414,7 +416,7 @@ fun Robot3dPreviewCard(
                 }
 
                 IconButton(
-                    onClick = { onToggleVisible(false) },
+                    onClick = { feedback.tap(); onToggleVisible(false) },
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = hudPillBg,
                         contentColor = hudTextPrimary

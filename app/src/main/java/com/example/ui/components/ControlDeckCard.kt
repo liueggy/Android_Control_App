@@ -10,9 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -37,17 +34,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.ArrowDropUp
-import androidx.compose.material.icons.rounded.ArrowLeft
-import androidx.compose.material.icons.rounded.ArrowRight
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.OpenWith
-import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,10 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -85,7 +76,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.protocol.C50cProtocol
-import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.ui.theme.TelemetryNumberSmall
 import com.example.viewmodel.ChassisUiState
 import com.example.viewmodel.ControlTab
@@ -96,7 +86,6 @@ import com.example.viewmodel.LiftDirection
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 /**
  * Unified Single-Screen Cockpit Control Bay:
@@ -138,13 +127,21 @@ fun ControlDeckCard(
     val pager = rememberPagerState(initialPage = state.selectedTab.ordinal) { tabs.size }
     val scope = rememberCoroutineScope()
 
-    // Stop motion as soon as paging starts, even if the swipe is later cancelled.
-    val moving = isDriving || isJogging || isLifting
-    LaunchedEffect(pager.isScrollInProgress, moving) {
-        if (pager.isScrollInProgress && moving) onStopHeld()
+    val feedback = rememberControlFeedback()
+    val navigation = remember(pager, scope, feedback) { ControlNavigation(pager, scope, feedback) }
+    val activeTab = when {
+        isDriving -> ControlTab.DRIVE
+        isJogging -> ControlTab.GIMBAL
+        isLifting -> ControlTab.LIFT
+        else -> null
     }
-    LaunchedEffect(pager.settledPage) {
-        onSelectTab(tabs[pager.settledPage])
+    val navigating = navigation.scrubbing || pager.isScrollInProgress || navigation.destination != null
+    LaunchedEffect(navigating, activeTab, pager.settledPage) {
+        if (navigating) {
+            if (activeTab != null) onStopHeld()
+        } else {
+            onSelectTab(tabs[pager.settledPage])
+        }
     }
 
     Column(
@@ -166,7 +163,9 @@ fun ControlDeckCard(
 
                 HorizontalPager(
                     state = pager,
-                    modifier = Modifier.fillMaxSize().testTag("control_pager"),
+                    modifier = Modifier.fillMaxSize().then(navigation.pageModifier).testTag("control_pager"),
+                    userScrollEnabled = !navigation.scrubbing,
+                    key = { tabs[it].name },
                     verticalAlignment = Alignment.Top,
                     pageSpacing = 16.dp
                 ) { page ->
@@ -180,7 +179,7 @@ fun ControlDeckCard(
                             ControlTab.DRIVE -> {
                                 DriveDeckContent(
                                     state = state,
-                                    driveEnabled = state.canDrive && !isLifting && !isJogging,
+                                    driveEnabled = !navigating && state.canDrive && !isLifting && !isJogging,
                                     availableHeight = stageHeight,
                                     onToggleControlMode = onToggleControlMode,
                                     onDpadChange = onDpadChange,
@@ -195,6 +194,7 @@ fun ControlDeckCard(
                             ControlTab.GIMBAL -> {
                                 DamiaoControlPanel(
                                     state = state,
+                                    navigating = navigating,
                                     onSelectMode = onSelectDamiaoMode,
                                     onStepJog = onDamiaoStepJog,
                                     onContinuousHold = onDamiaoContinuousHold,
@@ -211,7 +211,7 @@ fun ControlDeckCard(
 
                             ControlTab.LIFT -> {
                                 LiftDeckContent(
-                                    enabled = state.canDrive && !isDriving && !isJogging,
+                                    enabled = !navigating && state.canDrive && !isDriving && !isJogging,
                                     stopEnabled = state.canDrive,
                                     activeLift = state.activeLift,
                                     liftEstimatedFraction = state.liftEstimatedFraction,
@@ -234,79 +234,7 @@ fun ControlDeckCard(
             }
         }
 
-        CockpitDeckTabBar(
-            selectedTab = tabs[pager.currentPage],
-            isDriving = isDriving,
-            isGimbalActive = isJogging,
-            isLifting = isLifting,
-            onSelectTab = { tab ->
-                scope.launch {
-                    if (state.reduceMotion) pager.scrollToPage(tab.ordinal)
-                    else pager.animateScrollToPage(tab.ordinal)
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun CockpitDeckTabBar(
-    selectedTab: ControlTab,
-    isDriving: Boolean,
-    isGimbalActive: Boolean,
-    isLifting: Boolean,
-    onSelectTab: (ControlTab) -> Unit
-) {
-    data class TabItem(
-        val tab: ControlTab,
-        val label: String,
-        val icon: ImageVector,
-        val activeDot: Boolean
-    )
-
-    val tabs = listOf(
-        TabItem(ControlTab.DRIVE, "行走", Icons.Rounded.Gamepad, isDriving),
-        TabItem(ControlTab.GIMBAL, "云台", Icons.Rounded.RotateRight, isGimbalActive),
-        TabItem(ControlTab.LIFT, "升降", Icons.Rounded.Height, isLifting),
-        TabItem(ControlTab.DIAGNOSTICS, "诊断", Icons.Rounded.Tune, false)
-    )
-
-    BoxWithConstraints(Modifier.widthIn(max = 420.dp).fillMaxWidth()) {
-        val showLabels = maxWidth >= 300.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
-        PillSelector(primary = true) {
-            tabs.forEach { item ->
-                val selected = selectedTab == item.tab
-                PillOption(
-                    selected = selected,
-                    tag = "cockpit_tab_${item.tab.name.lowercase()}",
-                    onSelect = { onSelectTab(item.tab) }
-                ) {
-                    Box {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = if (showLabels) null else item.label,
-                            modifier = Modifier.size(21.dp)
-                        )
-                        if (item.activeDot) {
-                            Box(
-                                Modifier.align(Alignment.TopEnd).size(7.dp)
-                                    .background(LocalSemanticStatusColors.current.online, CircleShape)
-                                    .semantics { contentDescription = "运行中" }
-                            )
-                        }
-                    }
-                    if (showLabels) {
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
+        ControlDock(navigation, state.reduceMotion, activeTab)
     }
 }
 
@@ -323,25 +251,27 @@ private fun DriveDeckContent(
     onMaxVChange: (Int) -> Unit,
     onMaxWChange: (Int) -> Unit
 ) {
+    val feedback = rememberControlFeedback()
     // Adapt touch-pad height cleanly to screen size so sliders and pad both stay visible without scrolling
     val padHeight = when {
         availableHeight < 250.dp -> 158.dp
         availableHeight < 310.dp -> 176.dp
-        else -> 196.dp
+        availableHeight < 370.dp -> 196.dp
+        else -> 236.dp
     }
-    val dpadButtonSize = ((padHeight - 16.dp) / 3f).coerceIn(48.dp, 62.dp)
+    val dpadButtonSize = ((padHeight - 8.dp) / 3f).coerceIn(48.dp, 76.dp)
 
-    val cmdFraction by animateFloatAsState(
+    val cmdFraction = animateFloatAsState(
         targetValue = (state.cmdVx / C50cProtocol.MAX_V.toFloat()).coerceIn(-1f, 1f),
         animationSpec = if (state.reduceMotion) snap() else tween(110),
         label = "cmd_bar"
     )
-    val leftFraction by animateFloatAsState(
+    val leftFraction = animateFloatAsState(
         targetValue = if (state.feedbackFresh) (state.leftWheelMms / C50cProtocol.MAX_V.toFloat()).coerceIn(-1f, 1f) else 0f,
         animationSpec = if (state.reduceMotion) snap() else tween(140),
         label = "left_bar"
     )
-    val rightFraction by animateFloatAsState(
+    val rightFraction = animateFloatAsState(
         targetValue = if (state.feedbackFresh) (state.rightWheelMms / C50cProtocol.MAX_V.toFloat()).coerceIn(-1f, 1f) else 0f,
         animationSpec = if (state.reduceMotion) snap() else tween(140),
         label = "right_bar"
@@ -390,7 +320,7 @@ private fun DriveDeckContent(
             )
 
             FilledTonalButton(
-                onClick = { onToggleControlMode(!state.useJoystick) },
+                onClick = { feedback.tap(); onToggleControlMode(!state.useJoystick) },
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 shape = CircleShape,
                 modifier = Modifier
@@ -493,108 +423,59 @@ private fun LiftDeckContent(
     onMarkLiftAtBottom: () -> Unit,
     onMultiTouchConflict: () -> Unit
 ) {
+    val feedback = rememberControlFeedback()
+    val colors = MaterialTheme.colorScheme
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("lift_control_strip"),
+        modifier = Modifier.fillMaxWidth().testTag("lift_control_strip"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = liftEstimatedFraction?.let { "估算行程 ${(it * 100).toInt()}%" }
-                ?: "升降位置未校准",
-            style = MaterialTheme.typography.titleSmall
-        )
-        liftEstimatedFraction?.let {
-            androidx.compose.material3.LinearProgressIndicator(
-                progress = { it },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        Text(
-            text = "全程上升约 9.6 秒，下降约 9 秒。平台实际到达最低点后可校准估算。",
-            style = MaterialTheme.typography.labelSmall
-        )
-        androidx.compose.material3.TextButton(
-            enabled = enabled && activeLift == LiftDirection.NONE,
-            onClick = onMarkLiftAtBottom
-        ) {
-            Text("确认已在最低点")
-        }
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Height,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp)
-                    )
+        Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainerLowest) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(shape = CircleShape, color = colors.tertiaryContainer) {
+                        Icon(Icons.Rounded.Height, null, Modifier.padding(9.dp).size(22.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("电动升降立柱", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            when (activeLift) {
+                                LiftDirection.UP -> "请求上升 · 无高度回传"
+                                LiftDirection.DOWN -> "请求下降 · 无高度回传"
+                                LiftDirection.NONE -> "开环控制 · 无高度回传"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
                     Text(
-                        text = "电动升降立柱",
-                        style = MaterialTheme.typography.titleSmall
+                        liftEstimatedFraction?.let { "估算 ${(it * 100).toInt()}%" } ?: "未校准",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.primary
                     )
                 }
-
-                Surface(
-                    shape = CircleShape,
-                    color = if (activeLift != LiftDirection.NONE) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    }
-                ) {
-                    Text(
-                        text = when (activeLift) {
-                            LiftDirection.UP -> "请求上升 · 开环无反馈"
-                            LiftDirection.DOWN -> "请求下降 · 开环无反馈"
-                            LiftDirection.NONE -> "开环控制 · 无高度回传"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (activeLift != LiftDirection.NONE) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                if (liftEstimatedFraction != null) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { liftEstimatedFraction },
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
         }
 
-        HoldActionButton(
-            label = if (activeLift == LiftDirection.UP) "正在请求上升..." else "按住上升",
-            icon = Icons.Rounded.ArrowUpward,
-            contentDesc = stringResource(R.string.cd_lift_up),
-            enabled = enabled,
-            active = activeLift == LiftDirection.UP,
-            onPress = { onLiftChange(LiftDirection.UP) },
-            onRelease = { onLiftChange(LiftDirection.NONE) },
-            onMultiTouchConflict = onMultiTouchConflict,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(60.dp)
-                .testTag("lift_up_button")
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HoldActionButton(
-                label = if (activeLift == LiftDirection.DOWN) "正在请求下降..." else "按住下降",
+                label = if (activeLift == LiftDirection.UP) "请求上升" else "按住上升",
+                icon = Icons.Rounded.ArrowUpward,
+                contentDesc = stringResource(R.string.cd_lift_up),
+                enabled = enabled,
+                active = activeLift == LiftDirection.UP,
+                onPress = { onLiftChange(LiftDirection.UP) },
+                onRelease = { onLiftChange(LiftDirection.NONE) },
+                onMultiTouchConflict = onMultiTouchConflict,
+                modifier = Modifier.weight(1f).height(64.dp).testTag("lift_up_button")
+            )
+            HoldActionButton(
+                label = if (activeLift == LiftDirection.DOWN) "请求下降" else "按住下降",
                 icon = Icons.Rounded.ArrowDownward,
                 contentDesc = stringResource(R.string.cd_lift_down),
                 enabled = enabled,
@@ -602,22 +483,30 @@ private fun LiftDeckContent(
                 onPress = { onLiftChange(LiftDirection.DOWN) },
                 onRelease = { onLiftChange(LiftDirection.NONE) },
                 onMultiTouchConflict = onMultiTouchConflict,
-                modifier = Modifier
-                    .weight(1.15f)
-                    .height(60.dp)
-                    .testTag("lift_down_button")
+                modifier = Modifier.weight(1f).height(64.dp).testTag("lift_down_button")
             )
+        }
 
-            InstantBrakeButton(
-                label = "立即刹停",
-                contentDesc = stringResource(R.string.cd_lift_stop),
-                enabled = stopEnabled,
-                onStop = onLiftStop,
-                modifier = Modifier
-                    .weight(0.85f)
-                    .height(60.dp)
-                    .testTag("lift_stop_button")
-            )
+        InstantBrakeButton(
+            label = "立即刹停",
+            contentDesc = stringResource(R.string.cd_lift_stop),
+            enabled = stopEnabled,
+            onStop = onLiftStop,
+            modifier = Modifier.fillMaxWidth().height(52.dp).testTag("lift_stop_button")
+        )
+
+        Text(
+            text = "全程上升约 9.6 秒，下降约 9 秒。仅在平台实际到达最低点后校准。",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp)
+        )
+        FilledTonalButton(
+            enabled = enabled && activeLift == LiftDirection.NONE,
+            onClick = { feedback.tap(); onMarkLiftAtBottom() },
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        ) {
+            Text("确认已在最低点")
         }
     }
 }
@@ -627,7 +516,7 @@ private fun InlineSpeedGaugeCell(
     index: Int,
     label: String,
     value: String,
-    signedFraction: Float,
+    signedFraction: State<Float>,
     barColor: Color,
     modifier: Modifier = Modifier
 ) {
@@ -664,7 +553,7 @@ private fun InlineSpeedGaugeCell(
             ) {
                 val r = CornerRadius(size.height / 2f, size.height / 2f)
                 drawRoundRect(color = trackColor, size = size, cornerRadius = r)
-                val clamped = signedFraction.coerceIn(-1f, 1f)
+                val clamped = signedFraction.value.coerceIn(-1f, 1f)
                 val half = size.width / 2f
                 val w = abs(clamped) * half
                 if (w > 0.5f) {
@@ -703,7 +592,7 @@ internal fun HoldActionButton(
     onMultiTouchConflict: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptic = rememberControlFeedback()
     var pressedLocal by remember { mutableStateOf(false) }
     val isPressed = active || pressedLocal
 
@@ -715,8 +604,8 @@ internal fun HoldActionButton(
     val bgColor by animateColorAsState(
         targetValue = when {
             active -> MaterialTheme.colorScheme.primary
-            enabled -> MaterialTheme.colorScheme.surfaceContainerLowest
-            else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
+            enabled -> MaterialTheme.colorScheme.secondaryContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHighest
         },
         animationSpec = tween(75),
         label = "hold_bg"
@@ -724,7 +613,7 @@ internal fun HoldActionButton(
     val fgColor by animateColorAsState(
         targetValue = when {
             active -> MaterialTheme.colorScheme.onPrimary
-            enabled -> MaterialTheme.colorScheme.onSurface
+            enabled -> MaterialTheme.colorScheme.onSecondaryContainer
             else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
         },
         animationSpec = tween(75),
@@ -732,17 +621,8 @@ internal fun HoldActionButton(
     )
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = CircleShape,
         color = bgColor,
-        border = BorderStroke(
-            width = if (active) 2.dp else 1.dp,
-            color = if (active) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (enabled) 0.9f else 0.4f)
-            }
-        ),
-        tonalElevation = if (active) 3.dp else 0.dp,
         modifier = modifier
             .graphicsLayer {
                 scaleX = pressScale
@@ -755,7 +635,7 @@ internal fun HoldActionButton(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     pressedLocal = true
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptic.tap()
                     onPress()
                     val slopPx = 14.dp.toPx()
                     try {
@@ -815,7 +695,7 @@ private fun InstantBrakeButton(
     onStop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptic = rememberControlFeedback()
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) 0.96f else 1f,
@@ -834,7 +714,7 @@ private fun InstantBrakeButton(
     }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = CircleShape,
         color = bgColor,
         modifier = modifier
             .graphicsLayer {
@@ -848,7 +728,7 @@ private fun InstantBrakeButton(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     pressed = true
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    haptic.stop()
                     onStop()
                     try {
                         while (true) {
@@ -894,7 +774,7 @@ private fun ChassisDpad(
     onStop: () -> Unit,
     onMultiTouchConflict: () -> Unit
 ) {
-    val gap = 7.dp
+    val gap = 4.dp
 
     Column(
         verticalArrangement = Arrangement.spacedBy(gap),
@@ -904,7 +784,8 @@ private fun ChassisDpad(
         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
             Spacer(modifier = Modifier.size(buttonSize))
             DpadHoldButton(
-                icon = Icons.Rounded.ArrowDropUp,
+                icon = Icons.Rounded.ArrowUpward,
+                shape = RoundedCornerShape(50, 50, 16, 16),
                 contentDesc = stringResource(R.string.cd_dpad_forward),
                 enabled = enabled,
                 active = activeDirection == DpadDirection.FORWARD,
@@ -919,7 +800,8 @@ private fun ChassisDpad(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
             DpadHoldButton(
-                icon = Icons.Rounded.ArrowLeft,
+                icon = Icons.Rounded.ArrowBack,
+                shape = RoundedCornerShape(50, 16, 16, 50),
                 contentDesc = stringResource(R.string.cd_dpad_left),
                 enabled = enabled,
                 active = activeDirection == DpadDirection.LEFT,
@@ -938,7 +820,8 @@ private fun ChassisDpad(
                     .testTag("dpad_stop_button")
             )
             DpadHoldButton(
-                icon = Icons.Rounded.ArrowRight,
+                icon = Icons.Rounded.ArrowForward,
+                shape = RoundedCornerShape(16, 50, 50, 16),
                 contentDesc = stringResource(R.string.cd_dpad_right),
                 enabled = enabled,
                 active = activeDirection == DpadDirection.RIGHT,
@@ -953,7 +836,8 @@ private fun ChassisDpad(
         Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
             Spacer(modifier = Modifier.size(buttonSize))
             DpadHoldButton(
-                icon = Icons.Rounded.ArrowDropDown,
+                icon = Icons.Rounded.ArrowDownward,
+                shape = RoundedCornerShape(16, 16, 50, 50),
                 contentDesc = stringResource(R.string.cd_dpad_backward),
                 enabled = enabled,
                 active = activeDirection == DpadDirection.BACKWARD,
@@ -971,6 +855,7 @@ private fun ChassisDpad(
 
 @Composable
 private fun DpadHoldButton(
+    shape: RoundedCornerShape,
     icon: ImageVector,
     contentDesc: String,
     enabled: Boolean,
@@ -980,7 +865,7 @@ private fun DpadHoldButton(
     onMultiTouchConflict: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptic = rememberControlFeedback()
     val scale by animateFloatAsState(
         targetValue = if (active && enabled) 0.94f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessHigh),
@@ -989,8 +874,8 @@ private fun DpadHoldButton(
     val containerColor by animateColorAsState(
         targetValue = when {
             active -> MaterialTheme.colorScheme.primary
-            enabled -> MaterialTheme.colorScheme.surfaceContainerLowest
-            else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
+            enabled -> MaterialTheme.colorScheme.secondaryContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHighest
         },
         animationSpec = tween(70),
         label = "dpad_bg"
@@ -998,7 +883,7 @@ private fun DpadHoldButton(
     val contentColor by animateColorAsState(
         targetValue = when {
             active -> MaterialTheme.colorScheme.onPrimary
-            enabled -> MaterialTheme.colorScheme.onSurface
+            enabled -> MaterialTheme.colorScheme.onSecondaryContainer
             else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
         },
         animationSpec = tween(70),
@@ -1006,17 +891,8 @@ private fun DpadHoldButton(
     )
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = shape,
         color = containerColor,
-        border = BorderStroke(
-            width = if (active) 2.dp else 1.dp,
-            color = if (active) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (enabled) 0.9f else 0.4f)
-            }
-        ),
-        tonalElevation = if (active) 4.dp else 1.dp,
         modifier = modifier
             .graphicsLayer {
                 scaleX = scale
@@ -1028,7 +904,7 @@ private fun DpadHoldButton(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptic.tap()
                     onPress()
                     val slopPx = 14.dp.toPx()
                     try {
@@ -1071,7 +947,7 @@ private fun DpadStopButton(
     onStop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptic = rememberControlFeedback()
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.93f else 1f,
@@ -1079,7 +955,7 @@ private fun DpadStopButton(
         label = "dpad_stop_scale"
     )
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = CircleShape,
         color = MaterialTheme.colorScheme.error,
         tonalElevation = 3.dp,
         modifier = modifier
@@ -1093,7 +969,7 @@ private fun DpadStopButton(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     pressed = true
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    haptic.stop()
                     onStop()
                     try {
                         while (true) {
@@ -1129,7 +1005,7 @@ private fun ChassisJoystick(
     onRelease: () -> Unit,
     onMultiTouchConflict: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptic = rememberControlFeedback()
     val surfaceLowest = MaterialTheme.colorScheme.surfaceContainerLowest
     val surfaceHigh = MaterialTheme.colorScheme.surfaceContainerHigh
     val outlineColor = MaterialTheme.colorScheme.outlineVariant
@@ -1149,7 +1025,7 @@ private fun ChassisJoystick(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptic.tap()
 
                     fun dispatchFrom(pos: Offset) {
                         val halfW = size.width / 2f
@@ -1274,7 +1150,7 @@ private fun LimitSliderBlock(
     testTagName: String,
     modifier: Modifier = Modifier
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptic = rememberControlFeedback()
     val stepsCount = ((max - min) / step - 1).coerceAtLeast(0)
     Column(modifier = modifier) {
         Row(
@@ -1306,7 +1182,7 @@ private fun LimitSliderBlock(
             onValueChange = { raw ->
                 val snapped = (((raw - min) / step).roundToInt() * step + min).coerceIn(min, max)
                 if (snapped != value) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptic.tick(frequent = true)
                     onValueChange(snapped)
                 }
             },
