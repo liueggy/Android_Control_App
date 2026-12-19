@@ -7,10 +7,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +35,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -55,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.protocol.C50cProtocol
+import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.ui.theme.TelemetryNumberLarge
 import com.example.ui.theme.TelemetryNumberSmall
@@ -96,6 +94,7 @@ fun DamiaoControlPanel(
             state.damiaoFresh -> semantic.warning
             else -> MaterialTheme.colorScheme.outline
         },
+        animationSpec = if (LocalReducedMotion.current) snap() else tween(150),
         label = "dm_status_dot"
     )
     val canTagText = when {
@@ -115,7 +114,7 @@ fun DamiaoControlPanel(
         // 1. Instrument Protractor Gauge + Live Angle + One-Tap Return-to-Zero (0°) / Stop
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -223,7 +222,7 @@ fun DamiaoControlPanel(
         }
 
         // 2. 4-Way Motion Mode Pill Selector (步进 / 连转 / 定角 / 摆扫)
-        PillSelector {
+        ChoiceRow {
             val modes = listOf(
                 DamiaoControlMode.STEP to "步进",
                 DamiaoControlMode.CONTINUOUS to "连转",
@@ -232,25 +231,21 @@ fun DamiaoControlPanel(
             )
             modes.forEach { (mode, title) ->
                 val selected = state.damiaoMode == mode
-                PillOption(
+                ControlChoice(
+                    label = title,
                     selected = selected,
-                    tag = "damiao_mode_${mode.name.lowercase()}",
+                    modifier = Modifier.testTag("damiao_mode_${mode.name.lowercase()}"),
                     onSelect = { onSelectMode(mode) }
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                    )
-                }
+                )
             }
         }
 
         // 3. Mode-Specific Control Deck
+        val calm = LocalReducedMotion.current
         AnimatedContent(
             targetState = state.damiaoMode,
             transitionSpec = {
-                if (state.reduceMotion) {
+                if (calm) {
                     fadeIn(snap()) togetherWith fadeOut(snap())
                 } else {
                     fadeIn(tween(130)) togetherWith fadeOut(tween(100))
@@ -318,14 +313,14 @@ fun DamiaoControlPanel(
                             text = "连转速度上限（rad/s）",
                             style = MaterialTheme.typography.labelMedium
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for ((speed, label) in listOf(250 to "低 · 0.25", 500 to "中 · 0.5", 750 to "高 · 0.75")) {
-                                FilterChip(
+                        ChoiceRow {
+                            for ((speed, label) in listOf(250 to "低 0.25", 500 to "中 0.5", 750 to "高 0.75")) {
+                                ControlChoice(
+                                    label = label,
                                     selected = state.damiaoSpeed == speed,
-                                    onClick = { haptic.tick(); onSpeedChange(speed) },
+                                    onSelect = { onSpeedChange(speed) },
                                     enabled = state.damiaoSpeedAvailable &&
-                                        state.damiaoAutoState == DamiaoAutoState.IDLE,
-                                    label = { Text(label, maxLines = 1) }
+                                        state.damiaoAutoState == DamiaoAutoState.IDLE
                                 )
                             }
                         }
@@ -378,45 +373,14 @@ fun DamiaoControlPanel(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         // Quick preset angle pills
                         val presets = listOf(-90f, -45f, 0f, 45f, 90f)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                        ChoiceRow {
                             presets.forEach { deg ->
-                                val isSelected = kotlin.math.abs(state.damiaoTargetInputDeg - deg) < 1f
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerLowest
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isSelected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            haptic.tick(frequent = true)
-                                            onTargetDegChange(deg)
-                                        }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = if (deg == 0f) "0°" else String.format(Locale.US, "%+.0f°", deg),
-                                            style = TelemetryNumberSmall,
-                                            color = if (isSelected) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            }
-                                        )
-                                    }
-                                }
+                                ControlChoice(
+                                    label = if (deg == 0f) "0°" else String.format(Locale.US, "%+.0f°", deg),
+                                    selected = kotlin.math.abs(state.damiaoTargetInputDeg - deg) < 1f,
+                                    showCheck = false,
+                                    onSelect = { onTargetDegChange(deg) }
+                                )
                             }
                         }
 
@@ -494,45 +458,14 @@ fun DamiaoControlPanel(
                 DamiaoControlMode.SWEEP -> {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         val spans = listOf(30, 45, 60, 90)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        ChoiceRow {
                             spans.forEach { span ->
-                                val selected = state.damiaoSweepSpanDeg == span
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerLowest
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(42.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable(enabled = state.damiaoAutoState != DamiaoAutoState.SWEEPING) {
-                                            haptic.tap()
-                                            onSweepSpanChange(span)
-                                        }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = "±${span}°",
-                                            style = TelemetryNumberSmall,
-                                            color = if (selected) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            }
-                                        )
-                                    }
-                                }
+                                ControlChoice(
+                                    label = "±${span}°",
+                                    selected = state.damiaoSweepSpanDeg == span,
+                                    enabled = state.damiaoAutoState != DamiaoAutoState.SWEEPING,
+                                    onSelect = { onSweepSpanChange(span) }
+                                )
                             }
                         }
 

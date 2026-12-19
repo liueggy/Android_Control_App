@@ -5,9 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
@@ -15,14 +12,11 @@ import androidx.compose.material.icons.rounded.MotionPhotosOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.TelemetryNumberSmall
 import com.example.viewmodel.ChassisUiState
@@ -38,17 +32,16 @@ fun DiagnosticsDeckPanel(
     onToggleReduceMotion: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val feedback = rememberControlFeedback()
     Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag("diagnostics_deck_panel"),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         // Damiao CAN raw radians & packet counter
         Surface(
             shape = groupedShape(0, 2),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -96,7 +89,7 @@ fun DiagnosticsDeckPanel(
         // 6-axis IMU readout
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             ImuGroupBox(
                 title = "加速度 Acc",
@@ -120,65 +113,33 @@ fun DiagnosticsDeckPanel(
             text = "控制台",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 5.dp)
+            modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp)
         )
-        Surface(
-            shape = groupedShape(0, 2),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest
-        ) {
-            PreferenceRow(
-                icon = Icons.Rounded.Info,
-                title = "控制归属：${state.ownerLabelText}",
-                subtitle = "${state.feedbackAgeText} · 版本 v${state.currentVersionName}"
-            )
-        }
-        Surface(
-            shape = groupedShape(1, 2),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest
-        ) {
-            PreferenceRow(
-                icon = Icons.Rounded.MotionPhotosOff,
-                title = "减少动画",
-                subtitle = "减少切换面板和三维视图的动效",
-                modifier = Modifier
-                    .testTag("reduce_motion_chip")
-                    .toggleable(
-                        value = state.reduceMotion,
-                        role = Role.Switch,
-                        onValueChange = { feedback.tick(); onToggleReduceMotion(it) }
-                    )
+        Surface(shape = PanelShape, color = MaterialTheme.colorScheme.surfaceContainer) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Switch(checked = state.reduceMotion, onCheckedChange = null)
+                Icon(Icons.Rounded.Info, null, tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f)) {
+                    Text("控制归属：${state.ownerLabelText}", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "${state.feedbackAgeText} · 版本 v${state.currentVersionName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun PreferenceRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-    trailing: @Composable () -> Unit = {}
-) {
-    Row(
-        modifier = modifier.fillMaxWidth().padding(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-            Icon(icon, contentDescription = null, modifier = Modifier.padding(9.dp).size(20.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        trailing()
+        QuickTile(
+            title = "减少动画",
+            description = "简化翻页和三维视图动效",
+            icon = Icons.Rounded.MotionPhotosOff,
+            checked = state.reduceMotion,
+            onToggle = onToggleReduceMotion,
+            modifier = Modifier.padding(top = 6.dp).testTag("reduce_motion_chip")
+        )
     }
 }
 
@@ -198,10 +159,10 @@ private fun ImuGroupBox(
     Surface(
         modifier = modifier,
         shape = groupedShape(index, 2, horizontal = true).copy(
-            topStart = CornerSize(5.dp),
-            topEnd = CornerSize(5.dp)
+            topStart = CornerSize(4.dp),
+            topEnd = CornerSize(4.dp)
         ),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Column(
             modifier = Modifier.padding(12.dp),

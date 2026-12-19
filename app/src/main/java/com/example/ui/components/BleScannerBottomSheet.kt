@@ -1,49 +1,47 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothSearching
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.BleDeviceItem
+import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.TelemetryNumberSmall
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,12 +57,13 @@ fun BleScannerBottomSheet(
     onDismiss: () -> Unit
 ) {
     val feedback = rememberControlFeedback()
+    val calm = LocalReducedMotion.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         modifier = Modifier.testTag("ble_scanner_sheet")
     ) {
@@ -83,13 +82,14 @@ fun BleScannerBottomSheet(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "选择蓝牙底盘",
+                        text = if (scanning && calm) "正在扫描蓝牙设备" else "选择蓝牙底盘",
                         style = MaterialTheme.typography.headlineSmall
                     )
-                    if (scanning) {
+                    if (scanning && !calm) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp
@@ -118,23 +118,19 @@ fun BleScannerBottomSheet(
                 }
             }
 
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
+            ChoiceRow {
+                ControlChoice(
+                    label = "C50C / JDY",
                     selected = !scanAll,
-                    onClick = { feedback.tick(); onToggleScanAll(false) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    onSelect = { onToggleScanAll(false) },
                     modifier = Modifier.testTag("ble_filter_c50c_button")
-                ) {
-                    Text("C50C / JDY 设备")
-                }
-                SegmentedButton(
+                )
+                ControlChoice(
+                    label = "全部蓝牙设备",
                     selected = scanAll,
-                    onClick = { feedback.tick(); onToggleScanAll(true) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    onSelect = { onToggleScanAll(true) },
                     modifier = Modifier.testTag("ble_filter_all_button")
-                ) {
-                    Text("全部蓝牙设备")
-                }
+                )
             }
 
             if (scanError != null) {
@@ -147,15 +143,15 @@ fun BleScannerBottomSheet(
                         text = scanError,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(14.dp)
+                        modifier = Modifier.testTag("ble_scan_error").padding(14.dp).semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
             }
 
-            if (devices.isEmpty()) {
+            if (devices.isEmpty() && scanError == null) {
                 Surface(
                     shape = PanelShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -191,7 +187,7 @@ fun BleScannerBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 340.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
                     itemsIndexed(devices, key = { _, item -> item.address }) { index, item ->
@@ -213,100 +209,41 @@ private fun BleDeviceRow(
     shape: RoundedCornerShape,
     onClick: () -> Unit
 ) {
+    val source = remember(item.address) { MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
     Surface(
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = colors.surfaceContainer,
+        interactionSource = source,
         onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("ble_device_${item.address}")
+        modifier = Modifier.fillMaxWidth().testTag("ble_device_${item.address}")
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (item.isLikelyC50c) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Bluetooth,
-                            contentDescription = null,
-                            tint = if (item.isLikelyC50c) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = item.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (item.isLikelyC50c) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Text(
-                                    text = "底盘",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = item.address,
-                        style = TelemetryNumberSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.SignalCellularAlt,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
+            Icon(Icons.Rounded.Bluetooth, null, tint = colors.primary, modifier = Modifier.size(24.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "${item.rssi} dBm",
-                    style = TelemetryNumberSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = item.name.ifBlank { "未命名设备" },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(item.address, style = TelemetryNumberSmall, color = colors.onSurfaceVariant)
+                Text(
+                    text = if (item.isLikelyC50c) "底盘候选 · ${item.rssi} dBm" else "${item.rssi} dBm",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant
                 )
             }
+            StateMark(
+                source = source,
+                icon = Icons.Rounded.ChevronRight,
+                background = if (item.isLikelyC50c) colors.primary else colors.surfaceContainerHighest,
+                foreground = if (item.isLikelyC50c) colors.onPrimary else colors.onSurfaceVariant
+            )
         }
     }
 }

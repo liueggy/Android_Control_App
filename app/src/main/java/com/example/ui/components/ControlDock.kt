@@ -1,9 +1,14 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -29,10 +34,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -41,19 +46,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.viewmodel.ControlTab
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** One owner for tap, scrub and page settling. Fractional pages are previews, never commands. */
 internal class ControlNavigation(
@@ -184,12 +190,14 @@ internal fun ControlDock(
     val colors = MaterialTheme.colorScheme
     val paint = remember { Paint() }
     BoxWithConstraints(Modifier.widthIn(max = 400.dp).fillMaxWidth()) {
-        val showLabels = maxWidth >= 296.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val compact = maxWidth < 352.dp
+        val showLabels = (maxWidth - 8.dp) / count >=
+            32.dp + 32.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
         Surface(
             shape = CircleShape,
-            color = colors.primary,
-            contentColor = colors.onPrimary,
-            shadowElevation = 4.dp,
+            color = colors.surfaceContainer,
+            contentColor = colors.onSurfaceVariant,
+            shadowElevation = 3.dp,
             modifier = Modifier.fillMaxWidth().testTag("control_dock")
                 .pointerInput(navigation, rtl, reduceMotion) {
                     val inset = 4.dp.toPx()
@@ -238,12 +246,12 @@ internal fun ControlDock(
                         val origin = Offset((if (rtl) count - right else left) * unit, 0f)
                         val extent = Size((right - left).coerceAtLeast(0f) * unit, size.height)
                         val corner = CornerRadius(size.height / 2)
-                        drawRoundRect(colors.surface, origin, extent, corner)
+                        drawRoundRect(colors.secondaryContainer, origin, extent, corner)
                         // Isolate the ink from the opaque toolbar on both software and GPU canvases.
                         val canvas = drawContext.canvas
                         canvas.saveLayer(Rect(Offset.Zero, size), paint)
                         drawContent()
-                        drawRoundRect(colors.primary, origin, extent, corner, blendMode = BlendMode.SrcIn)
+                        drawRoundRect(colors.onSecondaryContainer, origin, extent, corner, blendMode = BlendMode.SrcIn)
                         canvas.restore()
                     },
                 verticalAlignment = Alignment.CenterVertically
@@ -252,18 +260,37 @@ internal fun ControlDock(
                     val item = dockItems.getValue(tab)
                     val chosen = selected == tab.ordinal
                     Row(
-                        Modifier.weight(1f).height(48.dp).clip(CircleShape)
+                        Modifier.weight(1f).height(if (compact) 48.dp else 52.dp).clip(CircleShape)
+                            .semantics(mergeDescendants = true) { contentDescription = item.label }
                             .selectable(selected = chosen, role = Role.Tab) {
                                 navigation.navigate(tab.ordinal, reduceMotion)
                             }
                             .testTag("cockpit_tab_${tab.name.lowercase()}"),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        DockIcon(tab, item, chosen, showLabels, reduceMotion)
-                        if (showLabels) Text(item.label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        DockIcon(tab, item, chosen, reduceMotion)
+                        if (showLabels) {
+                            val label: @Composable () -> Unit = {
+                                Text(
+                                    item.label,
+                                    modifier = Modifier.clearAndSetSemantics { }.padding(start = if (compact) 4.dp else 8.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1
+                                )
+                            }
+                            if (reduceMotion) {
+                                if (chosen) label()
+                            } else {
+                                AnimatedVisibility(
+                                    visible = chosen,
+                                    enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(tween(140)),
+                                    exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut(tween(100))
+                                ) { label() }
+                            }
+                        }
                         if (tab == activeTab) {
-                            Box(Modifier.size(6.dp).background(colors.onPrimary, CircleShape)
+                            Box(Modifier.size(6.dp).background(colors.onSurfaceVariant, CircleShape)
                                 .semantics { contentDescription = "运行中" })
                         }
                     }
@@ -278,7 +305,6 @@ private fun DockIcon(
     tab: ControlTab,
     item: DockItem,
     selected: Boolean,
-    labeled: Boolean,
     reduceMotion: Boolean
 ) {
     val progress = remember { Animatable(1f) }
@@ -293,7 +319,7 @@ private fun DockIcon(
     }
     Icon(
         item.icon,
-        contentDescription = if (labeled) null else item.label,
+        contentDescription = null,
         modifier = Modifier.size(22.dp).graphicsLayer {
             val wave = sin(PI * progress.value).toFloat()
             when (tab) {

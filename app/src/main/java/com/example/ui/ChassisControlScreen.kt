@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.AppUpdateDialog
@@ -47,6 +49,9 @@ import com.example.ui.components.BleScannerBottomSheet
 import com.example.ui.components.ChassisStickyHeader
 import com.example.ui.components.ControlDeckCard
 import com.example.ui.components.Robot3dPreviewCard
+import com.example.ui.theme.LocalReducedMotion
+import com.example.ui.theme.isSystemReduceMotionEnabled
+import com.example.viewmodel.ChassisUiState
 import com.example.viewmodel.ChassisViewModel
 
 @Composable
@@ -55,6 +60,19 @@ fun ChassisControlScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var systemCalm by remember(context) { mutableStateOf(isSystemReduceMotionEnabled(context)) }
+    LifecycleResumeEffect(context) {
+        systemCalm = isSystemReduceMotionEnabled(context)
+        onPauseOrDispose { }
+    }
+    CompositionLocalProvider(LocalReducedMotion provides (state.reduceMotion || systemCalm)) {
+        ChassisContent(viewModel, state, modifier)
+    }
+}
+
+@Composable
+private fun ChassisContent(viewModel: ChassisViewModel, state: ChassisUiState, modifier: Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -202,7 +220,7 @@ fun ChassisControlScreen(
                     false
                 }
             },
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets.safeDrawing
     ) { innerPadding ->
         val header: @Composable () -> Unit = {
@@ -272,13 +290,15 @@ fun ChassisControlScreen(
                     controls(Modifier.weight(1f).padding(top = 8.dp, bottom = 8.dp, end = 12.dp))
                 }
             } else {
+                // Reserve space for all four direction keys on short phones.
+                val previewShare = if (maxHeight < 700.dp) 0.25f else 0.34f
                 Column(
                     modifier = Modifier.widthIn(max = 560.dp).fillMaxSize().padding(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     header()
-                    preview(if (state.show3dPreview) Modifier.weight(0.36f) else Modifier)
-                    controls(Modifier.weight(0.64f).padding(horizontal = 12.dp))
+                    preview(if (state.show3dPreview) Modifier.weight(previewShare) else Modifier)
+                    controls(Modifier.weight(1f - previewShare).padding(horizontal = 12.dp))
                 }
             }
         }

@@ -1,17 +1,18 @@
 package com.example.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.LinkOff
@@ -28,11 +30,11 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,14 +44,20 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,14 +90,10 @@ fun ChassisStickyHeader(
     val feedback = rememberControlFeedback()
     val semantic = LocalSemanticStatusColors.current
 
-    val connDotColor by animateColorAsState(
-        targetValue = when {
-            state.connected -> semantic.online
-            state.connecting -> semantic.warning
-            else -> MaterialTheme.colorScheme.outline
-        },
-        label = "conn_dot"
-    )
+    val colors = MaterialTheme.colorScheme
+    val source = remember { MutableInteractionSource() }
+    val connectable = !state.connected && !state.connecting
+    val compact = LocalConfiguration.current.screenWidthDp < 370 || LocalDensity.current.fontScale > 1.12f
 
     val controlAccent = when {
         state.canDrive -> semantic.online
@@ -135,72 +139,79 @@ fun ChassisStickyHeader(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Row 1: Title + BLE pill + Inline status pill + 48dp Update + Guarded Emergency Stop
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val status = if (state.connected && state.connectedDeviceLabel.isNotBlank()) {
+                    "${state.connectionBadgeText} · ${state.connectedDeviceLabel}"
+                } else state.connectionBadgeText
+                val failure = state.isErrorInfo || state.hasSystemFault
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(MaterialTheme.shapes.medium)
-                            .clickable(enabled = !state.connected && !state.connecting, onClick = { feedback.tap(); onConnectBle() })
-                            .testTag("connection_status_pill")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.headlineSmall,
-                            maxLines = 1
+                    modifier = Modifier.weight(1f).heightIn(min = 52.dp)
+                        .clip(MaterialTheme.shapes.medium)
+                        .then(
+                            if (connectable) Modifier.clickable(
+                                interactionSource = source,
+                                indication = LocalIndication.current,
+                                onClickLabel = "扫描蓝牙底盘"
+                            ) { feedback.tap(); onConnectBle() } else Modifier
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(Modifier.size(8.dp).background(connDotColor, CircleShape))
+                        .semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                            stateDescription = status
+                        }
+                        .testTag("connection_status_pill"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StateMark(
+                        source = source,
+                        icon = when {
+                            failure -> Icons.Rounded.Warning
+                            state.connected -> Icons.Rounded.BluetoothConnected
+                            state.connecting -> Icons.Rounded.BluetoothSearching
+                            else -> Icons.Rounded.Bluetooth
+                        },
+                        background = when {
+                            failure -> colors.errorContainer
+                            state.connected -> colors.tertiaryContainer
+                            else -> colors.primaryContainer
+                        },
+                        foreground = when {
+                            failure -> colors.onErrorContainer
+                            state.connected -> colors.onTertiaryContainer
+                            else -> colors.onPrimaryContainer
+                        },
+                        busy = state.connecting
+                    )
+                    Column(Modifier.weight(1f)) {
+                        if (inlineNotice.isNullOrBlank()) {
                             Text(
-                                text = if (state.connected && state.connectedDeviceLabel.isNotBlank()) {
-                                    state.connectedDeviceLabel
-                                } else {
-                                    state.connectionBadgeText
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                stringResource(R.string.app_name),
+                                style = if (compact) MaterialTheme.typography.titleLarge
+                                        else MaterialTheme.typography.headlineSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        }
-                    }
-
-                    if (!inlineNotice.isNullOrBlank()) {
-                        val isAlert = state.isErrorInfo || state.hasSystemFault
-                        Surface(
-                            shape = MaterialTheme.shapes.large,
-                            color = if (isAlert) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                            },
-                            modifier = Modifier.weight(1f).testTag("info_message_banner")
-                        ) {
+                        } else {
                             Text(
-                                text = inlineNotice,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isAlert) {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                },
+                                inlineNotice,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (failure) colors.error else colors.primary,
+                                modifier = Modifier.testTag("info_message_banner"),
                                 maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Text(
+                            status,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -275,7 +286,7 @@ fun ChassisStickyHeader(
             // Row 2: 4 Non-Redundant Instrument Tiles (控制权 · 使能 · 电压 · 反馈)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 CompactStatusPill(
                     label = "控制权",
@@ -324,47 +335,42 @@ fun ChassisStickyHeader(
             }
 
             // Row 3: Stable Action Row
-            if (!state.connected) {
+            if (state.connecting) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = {}, enabled = false,
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("connect_button")
+                    ) { Text("正在连接") }
+                    OutlinedButton(
+                        onClick = { feedback.tap(); onDisconnect() },
+                        modifier = Modifier.height(48.dp).testTag("cancel_connect_button")
+                    ) { Text("取消") }
+                }
+            } else if (!state.connected) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
                         onClick = { feedback.tap(); onConnectBle() },
-                        enabled = !state.connecting,
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
-                            .weight(1.35f)
+                            .weight(1.2f)
                             .height(48.dp)
                             .testTag("connect_button")
                     ) {
-                        if (state.connecting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("连接中")
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Bluetooth,
-                                contentDescription = null,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("连接蓝牙")
-                        }
+                        Icon(Icons.Rounded.Bluetooth, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("连接蓝牙")
                     }
 
                     FilledTonalButton(
                         onClick = { feedback.tap(); onScanAllBle() },
-                        enabled = !state.connecting,
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier
-                            .weight(0.85f)
+                            .weight(1f)
                             .height(48.dp)
                             .testTag("scan_all_ble_button")
                     ) {
@@ -375,19 +381,6 @@ fun ChassisStickyHeader(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("全部设备")
-                    }
-
-                    if (state.connecting) {
-                        OutlinedButton(
-                            onClick = { feedback.tap(); onDisconnect() },
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("cancel_connect_button")
-                        ) {
-                            Text("取消")
-                        }
                     }
                 }
             } else {
@@ -410,18 +403,16 @@ fun ChassisStickyHeader(
                         },
                         enabled = state.canClaimControl || state.canTakeoverControl,
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                         modifier = Modifier
                             .weight(1.15f)
                             .height(48.dp)
                             .testTag("claim_control_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        if (!compact) {
+                            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
                         Text(claimLabel, maxLines = 1)
                     }
 
@@ -429,35 +420,31 @@ fun ChassisStickyHeader(
                         onClick = { feedback.tap(); onReleaseControl() },
                         enabled = state.canReleaseControl,
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
                             .testTag("release_control_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PanTool,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("释放控制", maxLines = 1)
+                        if (!compact) {
+                            Icon(Icons.Rounded.PanTool, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(if (compact) "释放" else "释放控制", maxLines = 1)
                     }
 
                     OutlinedButton(
                         onClick = { feedback.tap(); onDisconnect() },
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                         modifier = Modifier
                             .height(48.dp)
                             .testTag("disconnect_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.LinkOff,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        if (!compact) {
+                            Icon(Icons.Rounded.LinkOff, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                        }
                         Text("断开", maxLines = 1)
                     }
                 }

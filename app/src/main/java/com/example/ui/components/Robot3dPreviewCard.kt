@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.opengl.EGL14
@@ -10,9 +9,7 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.opengl.GLES20
 import android.opengl.Matrix
-import android.os.Build
 import android.os.SystemClock
-import android.provider.Settings
 import android.view.TextureView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,12 +22,11 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,7 +37,6 @@ import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.ViewInAr
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -61,13 +56,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.protocol.C50cProtocol
+import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.ui.theme.TelemetryNumberSmall
 import com.example.viewmodel.ChassisUiState
@@ -108,13 +104,11 @@ fun Robot3dPreviewCard(
     viewportHeight: Dp = 200.dp,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val feedback = rememberControlFeedback()
     val isInspection = LocalInspectionMode.current
     val isDark = isSystemInDarkTheme()
     val semantic = LocalSemanticStatusColors.current
-    val systemAnimationsDisabled = remember(context) { isSystemReduceMotionEnabled(context) }
-    val effectiveReduceMotion = state.reduceMotion || systemAnimationsDisabled
+    val effectiveReduceMotion = LocalReducedMotion.current
 
     // Recessed studio backdrop with crisp contrast against brushed silver aluminum in both themes
     val studioBackdrop = if (isDark) Color(0xFF12191C) else Color(0xFFDCE6E9)
@@ -168,44 +162,21 @@ fun Robot3dPreviewCard(
             color = MaterialTheme.colorScheme.surfaceContainer
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+                    .testTag("toggle_3d_preview_button")
+                    .clickable(role = Role.Button, onClickLabel = "展开三维实车视图") {
+                        feedback.tap()
+                        onToggleVisible(true)
+                    }
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ViewInAr,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "三维实车视图已收起",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                FilledTonalButton(
-                    onClick = { feedback.tap(); onToggleVisible(true) },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .height(38.dp)
-                        .testTag("toggle_3d_preview_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("展开模型", style = MaterialTheme.typography.labelMedium)
-                }
+                Icon(Icons.Rounded.ViewInAr, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                Text("三维实车视图", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Text("展开", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
             }
         }
         return
@@ -443,29 +414,13 @@ fun Robot3dPreviewCard(
                     .padding(10.dp)
             ) {
                 Text(
-                    text = "地面网格 20 cm · 单指旋转 / 双指缩放 / 双击复位",
+                    text = "网格 20 cm · 旋转 / 缩放 / 双击复位",
                     style = MaterialTheme.typography.labelSmall,
                     color = hudTextPrimary.copy(alpha = 0.88f),
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
         }
-    }
-}
-
-private fun isSystemReduceMotionEnabled(context: Context): Boolean {
-    return try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            !ValueAnimator.areAnimatorsEnabled()
-        } else {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f
-            ) == 0f
-        }
-    } catch (_: Exception) {
-        false
     }
 }
 
