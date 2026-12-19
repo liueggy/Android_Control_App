@@ -13,7 +13,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +28,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,8 +48,6 @@ import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,13 +55,14 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -72,6 +73,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -94,6 +96,7 @@ import com.example.viewmodel.LiftDirection
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /**
  * Unified Single-Screen Cockpit Control Bay:
@@ -131,56 +134,49 @@ fun ControlDeckCard(
     val isLifting = state.activeLift != LiftDirection.NONE
     val isJogging = state.damiaoAutoState != DamiaoAutoState.IDLE || state.activeDamiaoJog != 0
 
-    ElevatedCard(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Top 4-Tab Cockpit Deck Switcher (48dp touch height)
-            CockpitDeckTabBar(
-                selectedTab = state.selectedTab,
-                isDriving = isDriving,
-                isGimbalActive = isJogging,
-                isLifting = isLifting,
-                gimbalBadge = if (state.damiaoValid) state.damiaoAngleText else null,
-                onSelectTab = onSelectTab
-            )
+    val tabs = ControlTab.entries
+    val pager = rememberPagerState(initialPage = state.selectedTab.ordinal) { tabs.size }
+    val scope = rememberCoroutineScope()
 
-            // Active Deck Stage
+    // Stop motion as soon as paging starts, even if the swipe is later cancelled.
+    val moving = isDriving || isJogging || isLifting
+    LaunchedEffect(pager.isScrollInProgress, moving) {
+        if (pager.isScrollInProgress && moving) onStopHeld()
+    }
+    LaunchedEffect(pager.settledPage) {
+        onSelectTab(tabs[pager.settledPage])
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            shape = PanelShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 val stageHeight = maxHeight
 
-                AnimatedContent(
-                    targetState = state.selectedTab,
-                    transitionSpec = {
-                        if (state.reduceMotion) {
-                            fadeIn(snap()) togetherWith fadeOut(snap())
-                        } else {
-                            fadeIn(tween(140)) togetherWith fadeOut(tween(100))
-                        }
-                    },
-                    label = "cockpit_tab_stage"
-                ) { tab ->
+                HorizontalPager(
+                    state = pager,
+                    modifier = Modifier.fillMaxSize().testTag("control_pager"),
+                    verticalAlignment = Alignment.Top,
+                    pageSpacing = 16.dp
+                ) { page ->
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        when (tab) {
+                        when (tabs[page]) {
                             ControlTab.DRIVE -> {
                                 DriveDeckContent(
                                     state = state,
@@ -237,6 +233,19 @@ fun ControlDeckCard(
                 }
             }
         }
+
+        CockpitDeckTabBar(
+            selectedTab = tabs[pager.currentPage],
+            isDriving = isDriving,
+            isGimbalActive = isJogging,
+            isLifting = isLifting,
+            onSelectTab = { tab ->
+                scope.launch {
+                    if (state.reduceMotion) pager.scrollToPage(tab.ordinal)
+                    else pager.animateScrollToPage(tab.ordinal)
+                }
+            }
+        )
     }
 }
 
@@ -246,96 +255,54 @@ private fun CockpitDeckTabBar(
     isDriving: Boolean,
     isGimbalActive: Boolean,
     isLifting: Boolean,
-    gimbalBadge: String?,
     onSelectTab: (ControlTab) -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
-    val semantic = LocalSemanticStatusColors.current
-
     data class TabItem(
         val tab: ControlTab,
         val label: String,
         val icon: ImageVector,
-        val activeDot: Boolean,
-        val subBadge: String? = null
+        val activeDot: Boolean
     )
 
     val tabs = listOf(
         TabItem(ControlTab.DRIVE, "行走", Icons.Rounded.Gamepad, isDriving),
-        TabItem(ControlTab.GIMBAL, "云台", Icons.Rounded.RotateRight, isGimbalActive, gimbalBadge),
+        TabItem(ControlTab.GIMBAL, "云台", Icons.Rounded.RotateRight, isGimbalActive),
         TabItem(ControlTab.LIFT, "升降", Icons.Rounded.Height, isLifting),
         TabItem(ControlTab.DIAGNOSTICS, "诊断", Icons.Rounded.Tune, false)
     )
 
-    Surface(
-        shape = RoundedCornerShape(15.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
+    BoxWithConstraints(Modifier.widthIn(max = 420.dp).fillMaxWidth()) {
+        val showLabels = maxWidth >= 300.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        PillSelector(primary = true) {
             tabs.forEach { item ->
                 val selected = selectedTab == item.tab
-                Surface(
-                    shape = RoundedCornerShape(11.dp),
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.surfaceContainerLowest
-                    } else {
-                        Color.Transparent
-                    },
-                    tonalElevation = if (selected) 2.dp else 0.dp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectTab(item.tab)
-                        }
-                        .testTag("cockpit_tab_${item.tab.name.lowercase()}")
+                PillOption(
+                    selected = selected,
+                    tag = "cockpit_tab_${item.tab.name.lowercase()}",
+                    onSelect = { onSelectTab(item.tab) }
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 6.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Box {
                         Icon(
                             imageVector = item.icon,
-                            contentDescription = null,
-                            tint = if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(16.dp)
+                            contentDescription = if (showLabels) null else item.label,
+                            modifier = Modifier.size(21.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        if (item.activeDot) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd).size(7.dp)
+                                    .background(LocalSemanticStatusColors.current.online, CircleShape)
+                                    .semantics { contentDescription = "运行中" }
+                            )
+                        }
+                    }
+                    if (showLabels) {
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             text = item.label,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
                             maxLines = 1
                         )
-                        if (item.activeDot) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(semantic.online)
-                            )
-                        }
                     }
                 }
             }
@@ -389,9 +356,10 @@ private fun DriveDeckContent(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             InlineSpeedGaugeCell(
+                index = 0,
                 label = "指令 Vx/Wz",
                 value = "${state.cmdVx}/${state.cmdWz}",
                 signedFraction = cmdFraction,
@@ -401,6 +369,7 @@ private fun DriveDeckContent(
                     .testTag("metric_cmd_v")
             )
             InlineSpeedGaugeCell(
+                index = 1,
                 label = "左轮 mm/s",
                 value = if (state.feedbackFresh) state.leftWheelMms.toString() else "—",
                 signedFraction = leftFraction,
@@ -410,6 +379,7 @@ private fun DriveDeckContent(
                     .testTag("metric_left_wheel")
             )
             InlineSpeedGaugeCell(
+                index = 2,
                 label = "右轮 mm/s",
                 value = if (state.feedbackFresh) state.rightWheelMms.toString() else "—",
                 signedFraction = rightFraction,
@@ -422,7 +392,7 @@ private fun DriveDeckContent(
             FilledTonalButton(
                 onClick = { onToggleControlMode(!state.useJoystick) },
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(11.dp),
+                shape = CircleShape,
                 modifier = Modifier
                     .height(48.dp)
                     .testTag("control_mode_toggle_button")
@@ -551,9 +521,8 @@ private fun LiftDeckContent(
             Text("确认已在最低点")
         }
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -655,6 +624,7 @@ private fun LiftDeckContent(
 
 @Composable
 private fun InlineSpeedGaugeCell(
+    index: Int,
     label: String,
     value: String,
     signedFraction: Float,
@@ -666,7 +636,7 @@ private fun InlineSpeedGaugeCell(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(11.dp),
+        shape = groupedShape(index, count = 3, horizontal = true),
         color = MaterialTheme.colorScheme.surfaceContainerLowest
     ) {
         Column(

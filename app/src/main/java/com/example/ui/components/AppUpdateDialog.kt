@@ -50,7 +50,7 @@ fun AppUpdateDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("app_update_dialog"),
-        shape = RoundedCornerShape(24.dp),
+        shape = PanelShape,
         icon = {
             Icon(
                 imageVector = when (updateState) {

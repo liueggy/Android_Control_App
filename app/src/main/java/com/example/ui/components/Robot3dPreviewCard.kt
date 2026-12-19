@@ -162,9 +162,8 @@ fun Robot3dPreviewCard(
             modifier = modifier
                 .fillMaxWidth()
                 .testTag("robot_3d_preview_card"),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            shape = PanelShape,
+            color = MaterialTheme.colorScheme.surfaceContainer
         ) {
             Row(
                 modifier = Modifier
@@ -192,7 +191,7 @@ fun Robot3dPreviewCard(
                 FilledTonalButton(
                     onClick = { onToggleVisible(true) },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = CircleShape,
                     modifier = Modifier
                         .height(38.dp)
                         .testTag("toggle_3d_preview_button")
@@ -220,7 +219,7 @@ fun Robot3dPreviewCard(
 
     Surface(
         modifier = boxModifier.testTag("robot_3d_preview_card"),
-        shape = RoundedCornerShape(20.dp),
+        shape = PanelShape,
         color = studioBackdrop,
         border = BorderStroke(
             width = 1.dp,
@@ -234,7 +233,7 @@ fun Robot3dPreviewCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(PanelShape)
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onDoubleTap = { resetCameraAndZoom() }

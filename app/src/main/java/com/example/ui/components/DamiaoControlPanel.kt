@@ -115,9 +115,8 @@ fun DamiaoControlPanel(
     ) {
         // 1. Instrument Protractor Gauge + Live Angle + One-Tap Return-to-Zero (0°) / Stop
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -225,56 +224,25 @@ fun DamiaoControlPanel(
         }
 
         // 2. 4-Way Motion Mode Pill Selector (步进 / 连转 / 定角 / 摆扫)
-        Surface(
-            shape = RoundedCornerShape(13.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                val modes = listOf(
-                    DamiaoControlMode.STEP to "步进",
-                    DamiaoControlMode.CONTINUOUS to "连转",
-                    DamiaoControlMode.TARGET to "定角",
-                    DamiaoControlMode.SWEEP to "摆扫"
-                )
-                modes.forEach { (mode, title) ->
-                    val selected = state.damiaoMode == mode
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.surfaceContainerLowest
-                        } else {
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0f)
-                        },
-                        tonalElevation = if (selected) 2.dp else 0.dp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectMode(mode)
-                            }
-                            .testTag("damiao_mode_${mode.name.lowercase()}")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                    }
+        PillSelector {
+            val modes = listOf(
+                DamiaoControlMode.STEP to "步进",
+                DamiaoControlMode.CONTINUOUS to "连转",
+                DamiaoControlMode.TARGET to "定角",
+                DamiaoControlMode.SWEEP to "摆扫"
+            )
+            modes.forEach { (mode, title) ->
+                val selected = state.damiaoMode == mode
+                PillOption(
+                    selected = selected,
+                    tag = "damiao_mode_${mode.name.lowercase()}",
+                    onSelect = { onSelectMode(mode) }
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                    )
                 }
             }
         }

@@ -9,14 +9,12 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -205,8 +203,9 @@ fun ChassisControlScreen(
                 }
             },
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = {
+        contentWindowInsets = WindowInsets.safeDrawing
+    ) { innerPadding ->
+        val header: @Composable () -> Unit = {
             ChassisStickyHeader(
                 state = state,
                 onConnectBle = { requestBleScanWithPermissions(scanAll = false) },
@@ -222,134 +221,64 @@ fun ChassisControlScreen(
                 onOpenUpdate = viewModel::openUpdateDialog
             )
         }
-    ) { innerPadding ->
+        val preview: @Composable (Modifier) -> Unit = { sizing ->
+            Robot3dPreviewCard(
+                state = state,
+                onToggleVisible = viewModel::setShow3dPreview,
+                fillAvailableHeight = state.show3dPreview,
+                modifier = sizing.padding(horizontal = 12.dp)
+            )
+        }
+        val controls: @Composable (Modifier) -> Unit = { sizing ->
+            ControlDeckCard(
+                state = state,
+                onSelectTab = viewModel::selectControlTab,
+                onToggleControlMode = viewModel::setUseJoystick,
+                onDpadChange = viewModel::setDpadInput,
+                onJoystickChange = viewModel::setJoystickInput,
+                onLiftChange = viewModel::setLiftInput,
+                onLiftStop = viewModel::stopLift,
+                onMarkLiftAtBottom = viewModel::markLiftAtBottom,
+                onSelectDamiaoMode = viewModel::selectDamiaoMode,
+                onDamiaoStepJog = viewModel::setDamiaoJog,
+                onDamiaoContinuousHold = viewModel::setDamiaoContinuousHold,
+                onDamiaoSpeedChange = viewModel::updateDamiaoSpeed,
+                onDamiaoHomeZero = viewModel::startDamiaoHome,
+                onDamiaoTargetDegChange = viewModel::updateDamiaoTargetInputDeg,
+                onDamiaoStartGotoTarget = viewModel::startDamiaoGotoSelected,
+                onDamiaoSweepSpanChange = viewModel::updateDamiaoSweepSpanDeg,
+                onDamiaoToggleSweep = viewModel::toggleDamiaoSweep,
+                onDamiaoStop = viewModel::stopDamiaoMotion,
+                onStopHeld = viewModel::stopHeld,
+                onMultiTouchConflict = viewModel::onMultiTouchConflict,
+                onMaxVChange = viewModel::updateMaxV,
+                onMaxWChange = viewModel::updateMaxW,
+                onToggleReduceMotion = viewModel::setReduceMotion,
+                modifier = sizing
+            )
+        }
+
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            modifier = Modifier.fillMaxSize().padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
         ) {
-            val isExpanded = maxWidth >= 720.dp
-
-            if (isExpanded) {
-                // Single-screen dual-pane landscape / tablet cockpit
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (state.show3dPreview) {
-                        Robot3dPreviewCard(
-                            state = state,
-                            onToggleVisible = viewModel::setShow3dPreview,
-                            fillAvailableHeight = true,
-                            modifier = Modifier
-                                .weight(0.92f)
-                                .fillMaxHeight()
-                        )
+            if (maxWidth >= 720.dp || (maxWidth >= 640.dp && maxWidth > maxHeight)) {
+                // Keep the entire right pane available for paging on short landscape displays.
+                Row(Modifier.fillMaxSize()) {
+                    Column(Modifier.weight(1f).fillMaxHeight().padding(bottom = 8.dp)) {
+                        header()
+                        preview(if (state.show3dPreview) Modifier.weight(1f) else Modifier)
                     }
-
-                    Column(
-                        modifier = Modifier
-                            .weight(if (state.show3dPreview) 1.08f else 1f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (!state.show3dPreview) {
-                            Robot3dPreviewCard(
-                                state = state,
-                                onToggleVisible = viewModel::setShow3dPreview,
-                                fillAvailableHeight = false
-                            )
-                        }
-
-                        ControlDeckCard(
-                            state = state,
-                            onSelectTab = viewModel::selectControlTab,
-                            onToggleControlMode = viewModel::setUseJoystick,
-                            onDpadChange = viewModel::setDpadInput,
-                            onJoystickChange = viewModel::setJoystickInput,
-                            onLiftChange = viewModel::setLiftInput,
-                            onLiftStop = viewModel::stopLift,
-                            onMarkLiftAtBottom = viewModel::markLiftAtBottom,
-                            onSelectDamiaoMode = viewModel::selectDamiaoMode,
-                            onDamiaoStepJog = viewModel::setDamiaoJog,
-                            onDamiaoContinuousHold = viewModel::setDamiaoContinuousHold,
-                            onDamiaoSpeedChange = viewModel::updateDamiaoSpeed,
-                            onDamiaoHomeZero = viewModel::startDamiaoHome,
-                            onDamiaoTargetDegChange = viewModel::updateDamiaoTargetInputDeg,
-                            onDamiaoStartGotoTarget = viewModel::startDamiaoGotoSelected,
-                            onDamiaoSweepSpanChange = viewModel::updateDamiaoSweepSpanDeg,
-                            onDamiaoToggleSweep = viewModel::toggleDamiaoSweep,
-                            onDamiaoStop = viewModel::stopDamiaoMotion,
-                            onStopHeld = viewModel::stopHeld,
-                            onMultiTouchConflict = viewModel::onMultiTouchConflict,
-                            onMaxVChange = viewModel::updateMaxV,
-                            onMaxWChange = viewModel::updateMaxW,
-                            onToggleReduceMotion = viewModel::setReduceMotion,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    controls(Modifier.weight(1f).padding(top = 8.dp, bottom = 8.dp, end = 12.dp))
                 }
             } else {
-                // Single-screen portrait cockpit: Top 3D Viewport + Bottom Switchable Control Bay
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.TopCenter
+                Column(
+                    modifier = Modifier.widthIn(max = 560.dp).fillMaxSize().padding(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 560.dp)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (state.show3dPreview) {
-                            Robot3dPreviewCard(
-                                state = state,
-                                onToggleVisible = viewModel::setShow3dPreview,
-                                fillAvailableHeight = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(0.36f)
-                            )
-                        } else {
-                            Robot3dPreviewCard(
-                                state = state,
-                                onToggleVisible = viewModel::setShow3dPreview,
-                                fillAvailableHeight = false
-                            )
-                        }
-
-                        ControlDeckCard(
-                            state = state,
-                            onSelectTab = viewModel::selectControlTab,
-                            onToggleControlMode = viewModel::setUseJoystick,
-                            onDpadChange = viewModel::setDpadInput,
-                            onJoystickChange = viewModel::setJoystickInput,
-                            onLiftChange = viewModel::setLiftInput,
-                            onLiftStop = viewModel::stopLift,
-                            onMarkLiftAtBottom = viewModel::markLiftAtBottom,
-                            onSelectDamiaoMode = viewModel::selectDamiaoMode,
-                            onDamiaoStepJog = viewModel::setDamiaoJog,
-                            onDamiaoContinuousHold = viewModel::setDamiaoContinuousHold,
-                            onDamiaoSpeedChange = viewModel::updateDamiaoSpeed,
-                            onDamiaoHomeZero = viewModel::startDamiaoHome,
-                            onDamiaoTargetDegChange = viewModel::updateDamiaoTargetInputDeg,
-                            onDamiaoStartGotoTarget = viewModel::startDamiaoGotoSelected,
-                            onDamiaoSweepSpanChange = viewModel::updateDamiaoSweepSpanDeg,
-                            onDamiaoToggleSweep = viewModel::toggleDamiaoSweep,
-                            onDamiaoStop = viewModel::stopDamiaoMotion,
-                            onStopHeld = viewModel::stopHeld,
-                            onMultiTouchConflict = viewModel::onMultiTouchConflict,
-                            onMaxVChange = viewModel::updateMaxV,
-                            onMaxWChange = viewModel::updateMaxW,
-                            onToggleReduceMotion = viewModel::setReduceMotion,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(if (state.show3dPreview) 0.64f else 1f)
-                        )
-                    }
+                    header()
+                    preview(if (state.show3dPreview) Modifier.weight(0.36f) else Modifier)
+                    controls(Modifier.weight(0.64f).padding(horizontal = 12.dp))
                 }
             }
         }

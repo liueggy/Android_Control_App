@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-private class FakeBleTransport : BleTransport {
+internal class FakeBleTransport : BleTransport {
     var callback: BleClientListener? = null
     var activeEpoch: Long = 0L
     val writtenFrames = mutableListOf<ByteArray>()

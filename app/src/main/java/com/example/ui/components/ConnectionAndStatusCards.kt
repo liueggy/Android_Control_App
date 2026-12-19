@@ -10,22 +10,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothSearching
+import androidx.compose.material.icons.rounded.Gamepad
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Badge
@@ -34,9 +34,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -125,13 +126,11 @@ fun ChassisStickyHeader(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp
+        color = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -146,46 +145,31 @@ fun ChassisStickyHeader(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            1.dp,
-                            if (state.connected) semantic.online.copy(alpha = 0.35f)
-                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        ),
+                    Column(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(enabled = !state.connected && !state.connecting) {
-                                onConnectBle()
-                            }
+                            .weight(1f)
+                            .clip(MaterialTheme.shapes.medium)
+                            .clickable(enabled = !state.connected && !state.connecting, onClick = onConnectBle)
                             .testTag("connection_status_pill")
                     ) {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 1
+                        )
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(connDotColor)
-                            )
+                            Box(Modifier.size(8.dp).background(connDotColor, CircleShape))
                             Text(
                                 text = if (state.connected && state.connectedDeviceLabel.isNotBlank()) {
                                     state.connectedDeviceLabel
                                 } else {
                                     state.connectionBadgeText
                                 },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -201,7 +185,7 @@ fun ChassisStickyHeader(
                             } else {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                             },
-                            modifier = Modifier.testTag("info_message_banner")
+                            modifier = Modifier.weight(1f).testTag("info_message_banner")
                         ) {
                             Text(
                                 text = inlineNotice,
@@ -211,7 +195,7 @@ fun ChassisStickyHeader(
                                 } else {
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 },
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
@@ -221,10 +205,13 @@ fun ChassisStickyHeader(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     IconButton(
                         onClick = onOpenUpdate,
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ),
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("check_update_button")
@@ -249,15 +236,15 @@ fun ChassisStickyHeader(
                         }
                     }
 
-                    // Guarded industrial Emergency Stop capsule (44dp height, prominent bezel)
+                    // Guarded industrial Emergency Stop capsule (prominent bezel)
                     Surface(
-                        shape = RoundedCornerShape(13.dp),
+                        shape = CircleShape,
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
                     ) {
                         Button(
                             onClick = onEmergencyStop,
-                            shape = RoundedCornerShape(11.dp),
+                            shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.error,
                                 contentColor = MaterialTheme.colorScheme.onError
@@ -265,7 +252,7 @@ fun ChassisStickyHeader(
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .padding(2.dp)
-                                .height(40.dp)
+                                .height(44.dp)
                                 .testTag("stop_all_button")
                         ) {
                             Icon(
@@ -287,10 +274,12 @@ fun ChassisStickyHeader(
             // Row 2: 4 Non-Redundant Instrument Tiles (控制权 · 使能 · 电压 · 反馈)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 CompactStatusPill(
                     label = "控制权",
+                    icon = Icons.Rounded.Gamepad,
+                    index = 0,
                     value = state.gateReasonText,
                     accent = controlAccent,
                     isMono = false,
@@ -300,6 +289,8 @@ fun ChassisStickyHeader(
                 )
                 CompactStatusPill(
                     label = "使能",
+                    icon = Icons.Rounded.PowerSettingsNew,
+                    index = 1,
                     value = state.enableStateText,
                     accent = enableAccent,
                     isMono = false,
@@ -309,6 +300,8 @@ fun ChassisStickyHeader(
                 )
                 CompactStatusPill(
                     label = "电池",
+                    icon = Icons.Rounded.BatteryStd,
+                    index = 2,
                     value = voltageDisplay,
                     accent = voltageAccent,
                     isMono = true,
@@ -318,6 +311,8 @@ fun ChassisStickyHeader(
                 )
                 CompactStatusPill(
                     label = "反馈",
+                    icon = Icons.Rounded.Sensors,
+                    index = 3,
                     value = state.feedbackStateText,
                     accent = feedbackAccent,
                     isMono = false,
@@ -327,7 +322,7 @@ fun ChassisStickyHeader(
                 )
             }
 
-            // Row 3: Stable Action Row (44dp height)
+            // Row 3: Stable Action Row
             if (!state.connected) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -336,11 +331,11 @@ fun ChassisStickyHeader(
                     Button(
                         onClick = onConnectBle,
                         enabled = !state.connecting,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1.35f)
-                            .height(42.dp)
+                            .height(48.dp)
                             .testTag("connect_button")
                     ) {
                         if (state.connecting) {
@@ -365,11 +360,11 @@ fun ChassisStickyHeader(
                     FilledTonalButton(
                         onClick = onScanAllBle,
                         enabled = !state.connecting,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(0.85f)
-                            .height(42.dp)
+                            .height(48.dp)
                             .testTag("scan_all_ble_button")
                     ) {
                         Icon(
@@ -384,10 +379,10 @@ fun ChassisStickyHeader(
                     if (state.connecting) {
                         OutlinedButton(
                             onClick = onDisconnect,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CircleShape,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier
-                                .height(42.dp)
+                                .height(48.dp)
                                 .testTag("cancel_connect_button")
                         ) {
                             Text("取消")
@@ -410,11 +405,11 @@ fun ChassisStickyHeader(
                     Button(
                         onClick = if (state.canTakeoverControl) onEmergencyTakeover else onClaimControl,
                         enabled = state.canClaimControl || state.canTakeoverControl,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1.15f)
-                            .height(42.dp)
+                            .height(48.dp)
                             .testTag("claim_control_button")
                     ) {
                         Icon(
@@ -429,11 +424,11 @@ fun ChassisStickyHeader(
                     FilledTonalButton(
                         onClick = onReleaseControl,
                         enabled = state.canReleaseControl,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp)
+                            .height(48.dp)
                             .testTag("release_control_button")
                     ) {
                         Icon(
@@ -447,10 +442,10 @@ fun ChassisStickyHeader(
 
                     OutlinedButton(
                         onClick = onDisconnect,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier
-                            .height(42.dp)
+                            .height(48.dp)
                             .testTag("disconnect_button")
                     ) {
                         Icon(
@@ -464,13 +459,14 @@ fun ChassisStickyHeader(
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     }
 }
 
 @Composable
 private fun CompactStatusPill(
     label: String,
+    icon: ImageVector,
+    index: Int,
     value: String,
     accent: Color,
     isMono: Boolean,
@@ -478,20 +474,27 @@ private fun CompactStatusPill(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        shape = groupedShape(index, count = 4, horizontal = true),
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+            modifier = Modifier.padding(horizontal = 3.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
             Text(
                 text = value,
                 style = if (isMono) TelemetryNumberSmall else MaterialTheme.typography.labelMedium,

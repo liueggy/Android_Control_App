@@ -1,7 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -88,7 +86,7 @@ fun BleScannerBottomSheet(
                 ) {
                     Text(
                         text = "选择蓝牙底盘",
-                        style = MaterialTheme.typography.titleLarge
+                        style = MaterialTheme.typography.headlineSmall
                     )
                     if (scanning) {
                         CircularProgressIndicator(
@@ -155,7 +153,7 @@ fun BleScannerBottomSheet(
 
             if (devices.isEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = PanelShape,
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -192,12 +190,13 @@ fun BleScannerBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 340.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                     contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
-                    items(devices, key = { it.address }) { item ->
+                    itemsIndexed(devices, key = { _, item -> item.address }) { index, item ->
                         BleDeviceRow(
                             item = item,
+                            shape = groupedShape(index, devices.size),
                             onClick = { onSelectDevice(item) }
                         )
                     }
@@ -210,22 +209,15 @@ fun BleScannerBottomSheet(
 @Composable
 private fun BleDeviceRow(
     item: BleDeviceItem,
+    shape: RoundedCornerShape,
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (item.isLikelyC50c) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-            }
-        ),
+        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
             .testTag("ble_device_${item.address}")
     ) {
         Row(

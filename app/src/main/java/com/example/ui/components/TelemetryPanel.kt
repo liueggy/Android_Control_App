@@ -4,21 +4,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MotionPhotosOff
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.TelemetryNumberSmall
 import com.example.viewmodel.ChassisUiState
@@ -38,11 +42,11 @@ fun DiagnosticsDeckPanel(
         modifier = modifier
             .fillMaxWidth()
             .testTag("diagnostics_deck_panel"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         // Damiao CAN raw radians & packet counter
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = groupedShape(0, 2),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -91,10 +95,11 @@ fun DiagnosticsDeckPanel(
         // 6-axis IMU readout
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             ImuGroupBox(
                 title = "加速度 Acc",
+                index = 0,
                 x = if (state.hasImu) formatImu(state.acc.x) else "—",
                 y = if (state.hasImu) formatImu(state.acc.y) else "—",
                 z = if (state.hasImu) formatImu(state.acc.z) else "—",
@@ -102,6 +107,7 @@ fun DiagnosticsDeckPanel(
             )
             ImuGroupBox(
                 title = "角速度 Gyro",
+                index = 1,
                 x = if (state.hasImu) formatImu(state.gyro.x) else "—",
                 y = if (state.hasImu) formatImu(state.gyro.y) else "—",
                 z = if (state.hasImu) formatImu(state.gyro.z) else "—",
@@ -109,49 +115,69 @@ fun DiagnosticsDeckPanel(
             )
         }
 
-        // Chassis telemetry & Reduce Motion preference
+        Text(
+            text = "控制台",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 5.dp)
+        )
         Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            modifier = Modifier.fillMaxWidth()
+            shape = groupedShape(0, 2),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest
         ) {
-            Row(
+            PreferenceRow(
+                icon = Icons.Rounded.Info,
+                title = "控制归属：${state.ownerLabelText}",
+                subtitle = "${state.feedbackAgeText} · 版本 v${state.currentVersionName}"
+            )
+        }
+        Surface(
+            shape = groupedShape(1, 2),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest
+        ) {
+            PreferenceRow(
+                icon = Icons.Rounded.MotionPhotosOff,
+                title = "减少动画",
+                subtitle = "减少切换面板和三维视图的动效",
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .testTag("reduce_motion_chip")
+                    .toggleable(
+                        value = state.reduceMotion,
+                        role = Role.Switch,
+                        onValueChange = onToggleReduceMotion
+                    )
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "控制归属：${state.ownerLabelText} · ${state.feedbackAgeText}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "版本 v${state.currentVersionName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                FilterChip(
-                    selected = state.reduceMotion,
-                    onClick = { onToggleReduceMotion(!state.reduceMotion) },
-                    label = { Text("减少动画", style = MaterialTheme.typography.labelMedium) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.MotionPhotosOff,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    modifier = Modifier
-                        .height(40.dp)
-                        .testTag("reduce_motion_chip")
-                )
+                Switch(checked = state.reduceMotion, onCheckedChange = null)
             }
         }
+    }
+}
+
+@Composable
+private fun PreferenceRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    trailing: @Composable () -> Unit = {}
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+            Icon(icon, contentDescription = null, modifier = Modifier.padding(9.dp).size(20.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        trailing()
     }
 }
 
@@ -162,6 +188,7 @@ private fun formatImu(value: Double): String =
 @Composable
 private fun ImuGroupBox(
     title: String,
+    index: Int,
     x: String,
     y: String,
     z: String,
@@ -169,7 +196,10 @@ private fun ImuGroupBox(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
+        shape = groupedShape(index, 2, horizontal = true).copy(
+            topStart = CornerSize(5.dp),
+            topEnd = CornerSize(5.dp)
+        ),
         color = MaterialTheme.colorScheme.surfaceContainerLowest
     ) {
         Column(
@@ -181,11 +211,12 @@ private fun ImuGroupBox(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Text(
-                text = "X $x · Y $y · Z $z",
-                style = TelemetryNumberSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            listOf("X" to x, "Y" to y, "Z" to z).forEach { (axis, value) ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(axis, style = TelemetryNumberSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(value, style = TelemetryNumberSmall)
+                }
+            }
         }
     }
 }
